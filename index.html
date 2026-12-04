@@ -1975,13 +1975,17 @@ function Debts() {
     const [tab, setTab] = useState('owe');
     const [sheet, setSheet] = useState(null); // null | 'new' | debt
     const [repay, setRepay] = useState(null);
+    const [q, setQ] = useState('');
     const leftOf = (d) => Math.max(0, d.amount - repaidOf(d));
-    const open = debts.filter(d => !d.closed);
+    // фильтр по имени или заметке: суммы и список пересчитываются под него
+    const qq = q.trim().toLowerCase();
+    const match = (d) => !qq || String(d.person || '').toLowerCase().includes(qq) || String(d.note || '').toLowerCase().includes(qq);
+    const open = debts.filter(d => !d.closed && match(d));
     const totalOwe = open.filter(d => d.direction === 'owe').reduce((s, d) => s + leftOf(d), 0);
     const totalOwed = open.filter(d => d.direction === 'owed').reduce((s, d) => s + leftOf(d), 0);
     const list = open.filter(d => d.direction === tab)
         .sort((a, b) => (a.dueDate || '9999').localeCompare(b.dueDate || '9999'));
-    const closed = debts.filter(d => d.closed && d.direction === tab).slice(0, 10);
+    const closed = debts.filter(d => d.closed && d.direction === tab && match(d)).slice(0, 10);
     return (React.createElement("div", { className: "pb-32 px-4 max-w-md mx-auto" },
         React.createElement(PageHeader, { title: "\u0414\u043E\u043B\u0433\u0438" }),
         React.createElement(Stripes, { className: "-mx-4 mb-6" },
@@ -1994,6 +1998,10 @@ function Debts() {
                     React.createElement("span", { className: "eyebrow" }, "\u041D\u0430\u043C \u0434\u043E\u043B\u0436\u043D\u044B"),
                     React.createElement("span", { className: "display split-sum" }, money(totalOwed))))),
         error && React.createElement("p", { className: "note mb-5" }, error),
+        React.createElement("div", { className: "mb-5", style: { position: 'relative' } },
+            React.createElement("input", { type: "search", className: "input", style: { paddingRight: 40 }, placeholder: "Фильтр: имя или заметка, например «общий счёт»", value: q, onChange: (e) => setQ(e.target.value), "aria-label": "Фильтр долгов" }),
+            q && React.createElement("button", { type: "button", "aria-label": "Сбросить фильтр", onClick: () => setQ(''), style: { position: 'absolute', right: 10, top: 10, color: '#999', fontSize: 18, lineHeight: '24px', width: 28 } }, "\u2715"),
+            qq && React.createElement("p", { className: "text-xs text-gray-500 mt-2" }, `Показано по фильтру «${q.trim()}»: ${open.length} ${plural(open.length, ['долг', 'долга', 'долгов'])}. Суммы выше пересчитаны.`)),
         React.createElement(SectionLabel, { right: list.length ? `${list.length}` : null }, tab === 'owe' ? 'Кому мы должны' : 'Кто должен нам'),
         list.length === 0 ? (React.createElement("div", { className: "paper p-8 text-center text-gray-500 mb-7" },
             React.createElement("p", { className: "title-mark mb-2" }, "\u2726"),
