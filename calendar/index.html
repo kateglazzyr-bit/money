@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#FBEFF3">
+<meta name="theme-color" content="#FFF9FA">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -379,94 +379,104 @@ h1, h2, h3, .display { font-family: var(--display); font-weight: 400; letter-spa
 .navbtn-active svg { transform: translateY(-1px); }
 .navbtn-active .navlabel { font-weight: 700; }
 
-/* ===== Bloom: нежный розовый стиль ===== */
+/* ===== Poppy: молочный фон, васильковый синий, пудровый розовый ===== */
 :root {
-  --cream: #FBEFF3; --paper: #FFFFFF;
-  --olive: #E2345C; --olive-ink: #C41F48; --olive-soft: #F8DCE5;
-  --wine: #E2345C; --wine-soft: #F8DCE5; --late: #C41F48;
-  --ink: #4A1830; --muted: #A5788B; --line: rgba(226, 52, 92, .30);
-  --soon: #E889A8; --pink: #F8DCE5; --pink-deep: #E2345C;
-  --bloom: #E88AAA; --bloom-soft: #F6E1E8;
-  --display: 'Oswald', 'Montserrat', sans-serif;
+  --cream: #FFF9FA; --paper: #FFFFFF;
+  --olive: #3A6EB5; --olive-ink: #2F5A9C; --olive-soft: #DCE7F6;
+  --wine: #3A6EB5; --wine-soft: #DCE7F6; --late: #D2587B;
+  --ink: #28467D; --muted: #8497BD; --line: rgba(58, 110, 181, .35);
+  --soon: #F08CA9; --pink: #F9B9CB; --pink-deep: #F08CA9;
+  --rose: #F9B9CB; --rose-soft: #FDE6ED; --blue: #3A6EB5; --blue-soft: #DCE7F6;
+  --display: 'Playfair Display', Georgia, serif;
   --sans: 'Montserrat', -apple-system, 'Segoe UI', Roboto, sans-serif;
   --script: 'Marck Script', 'Segoe Script', cursive;
-  --flower: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cg fill='white'%3E%3Ccircle cx='50' cy='27' r='22'/%3E%3Ccircle cx='73' cy='50' r='22'/%3E%3Ccircle cx='50' cy='73' r='22'/%3E%3Ccircle cx='27' cy='50' r='22'/%3E%3C/g%3E%3C/svg%3E");
+  --flower-pink: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cg fill='%23F9B9CB'%3E%3Ccircle cx='50' cy='27' r='22'/%3E%3Ccircle cx='73' cy='50' r='22'/%3E%3Ccircle cx='50' cy='73' r='22'/%3E%3Ccircle cx='27' cy='50' r='22'/%3E%3Ccircle cx='50' cy='50' r='20'/%3E%3C/g%3E%3C/svg%3E");
+  --flower-blue: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cg fill='%23B7C9EE'%3E%3Ccircle cx='50' cy='27' r='22'/%3E%3Ccircle cx='73' cy='50' r='22'/%3E%3Ccircle cx='50' cy='73' r='22'/%3E%3Ccircle cx='27' cy='50' r='22'/%3E%3Ccircle cx='50' cy='50' r='20'/%3E%3C/g%3E%3C/svg%3E");
 }
 html, body, .min-h-screen, .dayview { background: var(--cream) !important; color: var(--ink); }
 body { font-family: var(--sans); }
-h1, h2, h3, .display { font-family: var(--display); font-weight: 500; text-transform: uppercase; letter-spacing: .03em; }
-.year-head { background: rgba(251, 239, 243, .96) !important; }
-.year-big, .month-title, .dayview-title { font-family: var(--display); color: var(--olive); }
+h1, h2, h3, .display { font-family: var(--display); font-weight: 400; text-transform: none; letter-spacing: 0; }
+.year-head { background: rgba(255, 249, 250, .96) !important; }
+.year-head { padding-top: 16px; }
+.dayview { padding-top: 14px; }
+.year-big, .month-title, .dayview-title { font-family: var(--display); color: var(--olive); font-weight: 400; }
 .month-year, .dayview-title span { font-family: var(--script); }
+.eyebrow { color: var(--muted); letter-spacing: .14em; }
 
-/* шапка страницы — розовый блок со скриптом и цветами */
-.ptitle { position: relative; display: block; margin: 14px 0 20px; padding: 26px 20px 22px; background: var(--bloom); border-radius: 28px; overflow: hidden; text-align: center; }
-.ptitle h1 { font-family: var(--script) !important; font-weight: 400 !important; text-transform: none !important; letter-spacing: 0 !important; font-size: 48px !important; line-height: 1; color: #fff !important; position: relative; z-index: 1; }
-.ptitle::before, .ptitle::after { content: ''; position: absolute; width: 70px; height: 70px; background: var(--flower) center / contain no-repeat; opacity: .5; pointer-events: none; }
-.ptitle::before { left: -16px; top: -14px; transform: rotate(-12deg); }
-.ptitle::after { right: -12px; bottom: -18px; transform: rotate(20deg); }
+/* розовый «фестон» по верхнему краю экрана */
+body::before { content: ''; position: fixed; left: 0; right: 0; top: 0; height: 16px; z-index: 80; pointer-events: none;
+  background: radial-gradient(circle at 9px 8px, var(--rose) 8.5px, transparent 9.5px) 0 0 / 18px 16px repeat-x, linear-gradient(var(--rose), var(--rose)) 0 0 / 100% 8px no-repeat; }
+
+/* шапка страницы: серифный заголовок и два цветка по бокам */
+.ptitle { position: relative; display: block; margin: 22px 0 18px; padding: 22px 0 10px; text-align: center; background: transparent; }
+.ptitle h1 { font-family: var(--display) !important; font-weight: 400 !important; text-transform: none !important; letter-spacing: 0 !important; font-size: 40px !important; line-height: 1.05; color: var(--olive) !important; position: relative; z-index: 1; }
+.ptitle::before, .ptitle::after { content: ''; position: absolute; width: 58px; height: 58px; background-position: center; background-size: contain; background-repeat: no-repeat; pointer-events: none; }
+.ptitle::before { left: -10px; top: 6px; background-image: var(--flower-pink); transform: rotate(-14deg); }
+.ptitle::after { right: -8px; top: 22px; background-image: var(--flower-blue); transform: rotate(18deg); }
 .ptitle > div { justify-content: center; position: relative; z-index: 1; }
 
-/* карточки: белые с малиновой обводкой */
-.taskcard, .paper { background: #fff !important; border: 1.5px solid var(--olive) !important; border-radius: 18px !important; box-shadow: none !important; }
+/* карточки: белые с тонкой синей рамкой */
+.taskcard, .paper { background: #fff !important; border: 1px solid var(--olive) !important; border-radius: 10px !important; box-shadow: none !important; }
 .taskcard { padding: 16px !important; text-align: left; }
-.taskstats > div { background: #fff !important; border: 1.5px solid var(--olive); border-radius: 18px; box-shadow: none !important; }
-.taskstats b { font-family: var(--display) !important; font-weight: 500 !important; color: var(--olive) !important; }
-.taskstats span { color: var(--muted) !important; }
 .is-done { opacity: .6; }
 .empty { color: var(--muted); }
-.empty-title { font-family: var(--display); text-transform: uppercase; letter-spacing: .04em; color: var(--olive); }
+.empty-title { font-family: var(--display); color: var(--olive); font-size: 22px; }
 
-/* кнопки и поля */
-.btn-primary { background: var(--olive) !important; color: #fff !important; border-radius: 999px !important; font-weight: 600; }
+/* цифры недели и проектов — синяя полоса с белым серифом */
+.taskstats { background: var(--olive); border-radius: 14px; padding: 18px 6px; gap: 0 !important; }
+.taskstats > div { background: transparent !important; border: 0 !important; box-shadow: none !important; }
+.taskstats b { font-family: var(--display) !important; font-weight: 400 !important; color: #fff !important; }
+.taskstats span { color: #C9D8F2 !important; letter-spacing: .08em; }
+
+/* кнопки: тонкие, с разрежёнными заглавными */
+.btn-primary { background: var(--olive) !important; color: #fff !important; border-radius: 6px !important; font-size: 12px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; }
 .btn-primary:active { background: var(--olive-ink) !important; }
-.btn-ghost { background: transparent !important; color: var(--olive) !important; border: 1.5px solid var(--olive) !important; border-radius: 999px !important; }
-.mini-btn { background: #fff !important; color: var(--olive) !important; border: 1.5px solid var(--olive) !important; border-radius: 999px !important; }
+.btn-ghost { background: transparent !important; color: var(--olive) !important; border: 1px solid var(--olive) !important; border-radius: 6px !important; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; }
+.mini-btn { background: #fff !important; color: var(--olive) !important; border: 1px solid var(--olive) !important; border-radius: 6px !important; letter-spacing: .08em; }
 .mini-btn:active { background: var(--olive) !important; color: #fff !important; }
-.input { background: #fff !important; border: 1.5px solid var(--line) !important; border-radius: 14px !important; color: var(--ink); }
+.input { background: #fff !important; border: 1px solid var(--line) !important; border-radius: 8px !important; color: var(--ink); }
 .input:focus { border-color: var(--olive) !important; outline: none; }
-.input::placeholder { color: #D2A9B9; }
-.eyebrow { color: var(--muted); }
-.segmented { background: var(--bloom-soft) !important; border-radius: 999px !important; }
-.segmented button { border-radius: 999px !important; }
+.input::placeholder { color: #B5C3E0; }
+.segmented { background: var(--blue-soft) !important; border-radius: 8px !important; }
+.segmented button { border-radius: 8px !important; }
 .segmented .seg-on { background: var(--olive) !important; color: #fff !important; }
 .checkbox-on, .checkbox.checkbox-on { background: var(--olive) !important; border-color: var(--olive) !important; }
-.progress { background: var(--bloom-soft) !important; border-radius: 999px; }
+.progress { background: var(--blue-soft) !important; border-radius: 999px; }
 .progress span { background: var(--olive) !important; border-radius: 999px; }
-.fab { background: var(--olive) !important; color: #fff !important; border-radius: 50% !important; box-shadow: 0 12px 24px -10px rgba(226, 52, 92, .65) !important; bottom: calc(96px + env(safe-area-inset-bottom, 0px)) !important; }
+.fab { background: var(--olive) !important; color: #fff !important; border-radius: 50% !important; box-shadow: 0 12px 24px -10px rgba(58, 110, 181, .6) !important; bottom: calc(96px + env(safe-area-inset-bottom, 0px)) !important; }
 
-/* нижние кнопки листов всегда на виду */
-.sheet { max-height: 90vh; max-height: 90dvh; background: var(--cream) !important; border-radius: 28px 28px 0 0; }
-.sheet h2 { font-family: var(--display); text-transform: uppercase; letter-spacing: .04em; color: var(--olive) !important; }
-.sheet-grip { background: var(--olive-soft) !important; }
-.sheet-backdrop { background: rgba(74, 24, 48, .35) !important; }
-.sheet-actions { position: sticky; bottom: 0; z-index: 5; background: linear-gradient(to bottom, rgba(251, 239, 243, 0), var(--cream) 24%); padding: 20px 0 calc(14px + env(safe-area-inset-bottom, 0px)); margin-top: 8px; }
+/* листы: кнопки внизу всегда на виду */
+.sheet { max-height: 90vh; max-height: 90dvh; background: var(--cream) !important; border-radius: 22px 22px 0 0; }
+.sheet h2 { font-family: var(--display); color: var(--olive) !important; font-size: 26px !important; }
+.sheet-grip { background: var(--rose) !important; }
+.sheet-backdrop { background: rgba(40, 70, 125, .3) !important; }
+.sheet-actions { position: sticky; bottom: 0; z-index: 5; background: linear-gradient(to bottom, rgba(255, 249, 250, 0), var(--cream) 24%); padding: 20px 0 calc(14px + env(safe-area-inset-bottom, 0px)); margin-top: 8px; }
 
-/* нижняя панель: белая «таблетка» с малиновой обводкой */
-.navbar { background: #fff !important; border: 1.5px solid var(--olive) !important; left: 12px; right: 12px; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); border-radius: 28px; box-shadow: 0 10px 30px -12px rgba(226, 52, 92, .45); padding: 0; }
+/* нижняя панель */
+.navbar { background: #fff !important; border: 1px solid var(--olive) !important; left: 12px; right: 12px; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); border-radius: 16px; box-shadow: 0 10px 28px -14px rgba(58, 110, 181, .5); padding: 0; }
 .navbar > div { justify-content: space-around; padding: 6px 4px; }
-.navbtn { color: #C79BAD; border-radius: 20px; padding: 8px 6px 7px; min-width: 0; }
+.navbtn { color: #9FB1D6; border-radius: 12px; padding: 8px 6px 7px; min-width: 0; }
 .navbtn svg { width: 22px; height: 22px; }
-.navlabel { font-size: 10px; letter-spacing: .02em; text-transform: none; font-weight: 500; }
-.navbtn-active { color: #fff !important; background: var(--olive); }
-.navbtn-active .navlabel { font-weight: 600; }
+.navlabel { font-size: 9px; letter-spacing: .12em; text-transform: uppercase; font-weight: 500; }
+.navbtn-active { color: var(--olive) !important; background: var(--rose-soft); }
+.navbtn-active .navlabel { font-weight: 700; }
 .ycell-today .ycell-num, .ycell-we.ycell-today .ycell-num { background: var(--olive); color: #fff; }
-.weekhero { background: var(--olive) !important; border-radius: 22px; }
-.weekhero-diff, .weekhero-stats span { color: #FFD9E4 !important; }
+.weekhero { background: var(--olive) !important; border-radius: 14px; }
+.weekhero-diff, .weekhero-stats span { color: #C9D8F2 !important; }
 
 /* заставка */
-.hello, .hello-evening, .hello-night, .splash, #boot { background: #F4B5CB !important; }
-.hello-sky span { background: rgba(255, 255, 255, .35) !important; }
-.hello-text { color: #fff !important; font-family: var(--script) !important; text-transform: none !important; letter-spacing: 0 !important; font-weight: 400 !important; font-size: clamp(52px, 15vw, 88px) !important; }
-.hello-text span:nth-child(3), .hello-evening .hello-text span:nth-child(3) { color: var(--olive) !important; }
-.hello-date { color: #fff !important; }
+.hello, .hello-evening, .hello-night, .splash, #boot { background: #FFF1F5 !important; }
+.hello-sky span { background: var(--rose) !important; opacity: .45; }
+.hello-text { color: var(--olive) !important; font-family: var(--display) !important; text-transform: none !important; letter-spacing: 0 !important; font-weight: 400 !important; font-size: clamp(44px, 12vw, 72px) !important; }
+.hello-text span:nth-child(3), .hello-evening .hello-text span:nth-child(3) { color: #F08CA9 !important; font-family: var(--script) !important; }
+.hello-date { color: var(--muted) !important; }
 </style>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
 <script>window.FIREBASE_CONFIG = {"apiKey": "AIzaSyAy8Vn_WUQJ9bHTWD8mW8n802tM0EKkoj0", "authDomain": "money-is-sexy.firebaseapp.com", "databaseURL": "https://money-is-sexy-default-rtdb.firebaseio.com", "projectId": "money-is-sexy", "storageBucket": "money-is-sexy.firebasestorage.app", "messagingSenderId": "629170490091", "appId": "1:629170490091:web:70a590999886a0ef850cae"};</script>
 <script>window.APP_STRIP = "Календарь"; window.APP_TAGLINE = "Ваш личный календарь";</script>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600&family=Marck+Script&family=Oswald:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600&family=Marck+Script&family=Playfair+Display:wght@400;500;600&display=swap">
 <script src="https://cdn.tailwindcss.com/3.4.1"></script>
 <script>
   tailwind.config = { corePlugins: { preflight: true }, theme: { extend: {
@@ -659,7 +669,7 @@ function StoreProvider({ children }) {
         const mon = shiftD(-wk);
         const wd = (n) => { const d = ymdToDate(mon); d.setDate(d.getDate() + n); return ymd(d); };
         setPersonal({
-            projects: [{ id: 'p1', name: 'Развитие в нейросетях', color: '#E2345C', description: 'Учусь делать сайты и приложения с помощью нейросетей.', why: 'Хочу расти в профессии и уверенно зарабатывать.', category: 'study', createdAt: t,
+            projects: [{ id: 'p1', name: 'Развитие в нейросетях', color: '#3A6EB5', description: 'Учусь делать сайты и приложения с помощью нейросетей.', why: 'Хочу расти в профессии и уверенно зарабатывать.', category: 'study', createdAt: t,
                     goals: [{ id: 'g1', t: 'Сделать первое приложение', done: true }, { id: 'g2', t: 'Опубликовать сайт-резюме', done: false }, { id: 'g3', t: 'Собрать три проекта в портфолио', done: false }] }],
             categories: [],
             events: [
@@ -1814,7 +1824,7 @@ function WeekPage() {
 }
 
 // вкладка «Проекты»: свои проекты с описанием, смыслом и целями
-const PROJ_COLORS = ['#E2345C', '#E889A8', '#B65FCF', '#6C8EF5', '#3FB0A5', '#F2A65A'];
+const PROJ_COLORS = ['#3A6EB5', '#F08CA9', '#9DB6E8', '#B89BE0', '#6FB7A8', '#F2B26B'];
 const PROJ_IDEAS = ['Карьера', 'Учёба', 'Здоровье', 'Дом и уют', 'Путешествие'];
 function ProjectSheet({ project, onClose }) {
     const { save, remove, tasks, categories } = useStore();
