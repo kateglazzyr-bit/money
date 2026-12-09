@@ -473,6 +473,16 @@ body::before { content: ''; position: fixed; left: 0; right: 0; top: 0; height: 
 .list-item-input { flex: 1; min-width: 0; background: transparent; border: 0; outline: none; font-size: 15px; color: var(--ink); padding: 8px 0; font-family: var(--sans); }
 .list-item-input.done { text-decoration: line-through; color: #B5C3E0; }
 .list-item-input::placeholder { color: #B5C3E0; }
+.tpl-row { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; -webkit-overflow-scrolling: touch; }
+.tpl-row .mini-btn { white-space: nowrap; flex: 0 0 auto; }
+.thumbs { display: flex; flex-wrap: wrap; gap: 8px; }
+.thumb { width: 84px; height: 84px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
+.thumb-sm { width: 52px; height: 52px; }
+.thumb-add { display: flex; align-items: center; justify-content: center; color: var(--olive); background: #fff; border: 1px dashed var(--olive); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; }
+.photo-viewer { position: fixed; inset: 0; z-index: 120; background: rgba(30, 45, 85, .92); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 16px; }
+.photo-viewer img { max-width: 100%; max-height: 74vh; border-radius: 10px; }
+.photo-viewer-bar { display: flex; gap: 10px; }
+.photo-viewer .btn-ghost { color: #fff !important; border-color: #fff !important; }
 </style>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
@@ -653,7 +663,7 @@ function StoreProvider({ children }) {
     const [displayName, setDisplayName] = useState('');
     const [uid, setUid] = useState(null);
     const [month, setMonth] = useState(() => { const d = new Date(); return { y: d.getFullYear(), m: d.getMonth() }; });
-    const [personal, setPersonal] = useState({ events: [], tasks: [], categories: [], projects: [], lists: [] });
+    const [personal, setPersonal] = useState({ events: [], tasks: [], categories: [], projects: [], lists: [], listimgs: [] });
     const [shared, setShared] = useState({}); // sid -> { events, tasks }
     const [invites, setInvites] = useState([]); // [{ sid, name, ownerEmail }]
     const [members, setMembers] = useState([]);
@@ -722,7 +732,7 @@ function StoreProvider({ children }) {
             offAll();
             setUser(u);
             setDisplayName(u?.displayName || '');
-            setPersonal({ events: [], tasks: [], categories: [], projects: [], lists: [] });
+            setPersonal({ events: [], tasks: [], categories: [], projects: [], lists: [], listimgs: [] });
             setShared({});
             setInvites([]);
             setMembers([]);
@@ -742,7 +752,7 @@ function StoreProvider({ children }) {
             //  общее  — spaces/{sid}/data/cal  (видят участники общего пространства)
             const personalBase = 'invites/' + myKey + '/' + me + '/cal';
             personalRef.current = personalBase;
-            listen(db.ref(personalBase), v => setPersonal({ events: toList(v?.events), tasks: toList(v?.tasks), categories: toList(v?.categories), projects: toList(v?.projects), lists: toList(v?.lists) }));
+            listen(db.ref(personalBase), v => setPersonal({ events: toList(v?.events), tasks: toList(v?.tasks), categories: toList(v?.categories), projects: toList(v?.projects), lists: toList(v?.lists), listimgs: toList(v?.listimgs) }));
             const watchShared = (sid) => listen(db.ref('spaces/' + sid + '/data/cal'), v => setShared(prev => ({ ...prev, [sid]: { events: toList(v?.events), tasks: toList(v?.tasks) } })));
             watchShared(me);
             listen(db.ref('spaces/' + me + '/members'), v => setMembers(Object.entries(v || {}).map(([k, m]) => ({ key: k, email: m.email || k.replace(/,/g, '.') }))));
@@ -782,7 +792,7 @@ function StoreProvider({ children }) {
     ];
     const api = {
         mode, user, uid, displayName, month, setMonth, error, invites, members, calendars,
-        events: all('events'), tasks: all('tasks'), projects: (personal.projects || []).map(x => ({ ...x, cal: 'personal' })), lists: (personal.lists || []).map(x => ({ ...x, cal: 'personal' })),
+        events: all('events'), tasks: all('tasks'), projects: (personal.projects || []).map(x => ({ ...x, cal: 'personal' })), lists: (personal.lists || []).map(x => ({ ...x, cal: 'personal' })), listimgs: (personal.listimgs || []).map(x => ({ ...x, cal: 'personal' })),
         categories: (personal.categories || []).length ? personal.categories : DEFAULT_CATS,
         categoriesStored: (personal.categories || []).length > 0,
         sharedTarget: invites[0] ? invites[0].sid : uid,
@@ -2006,10 +2016,50 @@ function QuickAddTask() {
         React.createElement("p", { className: "text-xs text-gray-400 mt-2" }, "Можно вставить сразу список: каждая строка станет задачей."));
 }
 
-const LIST_TEMPLATES = ['Покупки', 'Идеи', 'Хочу посмотреть', 'Книги', 'Подарки', 'В поездку'];
+const LIST_TEMPLATES = [
+    { n: 'Чек-лист поездки', items: ['Паспорт и документы', 'Билеты и брони', 'Деньги и карты', 'Зарядки и павербанк', 'Лекарства', 'Одежда по погоде', 'Косметичка', 'Наушники'] },
+    { n: 'Продукты на неделю', items: ['Молоко', 'Яйца', 'Хлеб', 'Овощи', 'Фрукты', 'Мясо или рыба', 'Крупы и макароны', 'Сыр и творог'] },
+    { n: 'План на день', items: ['Главное дело', 'Зарядка', 'Разобрать почту', 'Прогулка', 'Вечерний итог'] },
+    { n: 'Уборка по зонам', items: ['Кухня', 'Ванная', 'Спальня', 'Полы', 'Пыль', 'Бельё', 'Мусор'] },
+    { n: 'Цели на месяц', items: ['Одна большая цель', 'Три маленьких шага', 'Что отпустить'] },
+    { n: 'Подарки', items: [], note: 'Кому, что и сколько хочу потратить' },
+    { n: 'Книги и фильмы', items: [], note: 'Что хочу прочитать и посмотреть' },
+    { n: 'Идеи', items: [], note: 'Всё, что приходит в голову' },
+];
+// фото: уменьшаем и сжимаем, чтобы оно легко хранилось в облаке
+const fileToJpeg = (file, max = 1000, q = 0.72) => new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+        const k = Math.min(1, max / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.width * k));
+        c.height = Math.max(1, Math.round(img.height * k));
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        resolve(c.toDataURL('image/jpeg', q));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Не удалось открыть фото')); };
+    img.src = url;
+});
+const MAX_LIST_PHOTOS = 10;
 function ListSheet({ list, onClose }) {
-    const { save, remove } = useStore();
+    const { save, remove, listimgs } = useStore();
     const [f, setF] = useState(() => ({ id: newId(), name: '', items: [], createdAt: todayYmd(), ...list }));
+    const [viewer, setViewer] = useState(null);
+    const [busy, setBusy] = useState(false);
+    const imgs = (listimgs || []).filter(x => x.listId === f.id).sort((a, b) => (a.at || 0) - (b.at || 0));
+    const addPhotos = async (files) => {
+        setBusy(true);
+        for (const file of Array.from(files).slice(0, MAX_LIST_PHOTOS - imgs.length)) {
+            try {
+                const d = await fileToJpeg(file);
+                await save('listimgs', 'personal', { id: newId(), listId: f.id, d, at: Date.now() });
+            }
+            catch (e) { }
+        }
+        setBusy(false);
+    };
     const [newItem, setNewItem] = useState('');
     const [bulk, setBulk] = useState(false);
     const [bulkText, setBulkText] = useState('');
@@ -2044,17 +2094,32 @@ function ListSheet({ list, onClose }) {
             bulk && React.createElement("div", null,
                 React.createElement("textarea", { id: "list-bulk", rows: 6, className: "input resize-none", value: bulkText, onChange: (e) => setBulkText(e.target.value), placeholder: "Каждая строка — отдельный пункт.\nМожно вставить заметку целиком." }),
                 React.createElement("button", { type: "button", className: "btn-ghost w-full py-2 mt-2", onClick: () => { addLines(parseLines(bulkText)); setBulkText(''); setBulk(false); } }, "Разложить по пунктам")),
+            React.createElement("div", null,
+                React.createElement(SectionLabel, null, "Заметка"),
+                React.createElement("textarea", { id: "list-note", rows: 3, className: "input resize-none", value: f.note || '', onChange: (e) => setF(p => ({ ...p, note: e.target.value })), onBlur: () => persist(f), placeholder: "Всё, что хочется записать к этому списку" })),
+            React.createElement("div", null,
+                React.createElement(SectionLabel, { right: imgs.length ? `${imgs.length}/${MAX_LIST_PHOTOS}` : null }, "Фото"),
+                React.createElement("div", { className: "thumbs" },
+                    imgs.map(im => React.createElement("button", { key: im.id, type: "button", "aria-label": "Открыть фото", onClick: () => setViewer(im), style: { padding: 0, border: 0, background: 'none' } }, React.createElement("img", { src: im.d, alt: "", className: "thumb" }))),
+                    imgs.length < MAX_LIST_PHOTOS && React.createElement("label", { className: "thumb thumb-add" },
+                        busy ? '…' : '+ Фото',
+                        React.createElement("input", { id: "list-photo", type: "file", accept: "image/*", multiple: true, style: { display: 'none' }, onChange: (e) => { addPhotos(e.target.files); e.target.value = ''; } })))),
             React.createElement("div", { className: "sheet-actions" },
                 React.createElement("button", { type: "button", className: "btn-primary w-full py-3", onClick: onClose }, "Готово")),
-            list && React.createElement(ConfirmDelete, { label: "Удалить список", onDelete: async () => { await remove('lists', 'personal', f.id); onClose(); } })));
+            list && React.createElement(ConfirmDelete, { label: "Удалить список", onDelete: async () => { for (const im of imgs) await remove('listimgs', 'personal', im.id); await remove('lists', 'personal', f.id); onClose(); } }),
+            viewer && ReactDOM.createPortal(React.createElement("div", { className: "photo-viewer", onClick: () => setViewer(null) },
+                React.createElement("img", { src: viewer.d, alt: "" }),
+                React.createElement("div", { className: "photo-viewer-bar", onClick: (e) => e.stopPropagation() },
+                    React.createElement("button", { type: "button", className: "btn-ghost px-4 py-2", onClick: () => setViewer(null) }, "Закрыть"),
+                    React.createElement("button", { type: "button", className: "btn-ghost px-4 py-2", onClick: async () => { await remove('listimgs', 'personal', viewer.id); setViewer(null); } }, "Удалить фото"))), document.body)));
 }
 // вкладка «Списки»
 function ListsPage() {
-    const { lists, save } = useStore();
+    const { lists, listimgs, save } = useStore();
     const [sheet, setSheet] = useState(null);
     const [name, setName] = useState('');
-    const create = async (nm) => {
-        const item = { id: newId(), name: (nm || '').trim() || 'Новый список', items: [], createdAt: todayYmd() };
+    const create = async (nm, tpl) => {
+        const item = { id: newId(), name: (nm || '').trim() || 'Новый список', items: ((tpl && tpl.items) || []).map(t => ({ id: newId(), t, done: false })), note: (tpl && tpl.note) || '', createdAt: todayYmd() };
         await save('lists', 'personal', item);
         setName('');
         setSheet(item);
@@ -2065,10 +2130,12 @@ function ListsPage() {
         React.createElement("div", { style: { display: 'flex', gap: 8 }, className: "mb-5" },
             React.createElement("input", { id: "new-list", className: "input", style: { flex: 1, minWidth: 0 }, value: name, onChange: (e) => setName(e.target.value), onKeyDown: (e) => { if (e.key === 'Enter') { e.preventDefault(); create(name); } }, placeholder: "Новый список…" }),
             React.createElement("button", { type: "button", "aria-label": "Создать список", className: "btn-primary px-4", onClick: () => create(name) }, "+")),
+        React.createElement("p", { className: "eyebrow mb-2" }, "Шаблоны"),
+        React.createElement("div", { className: "tpl-row mb-5" }, LIST_TEMPLATES.map(t => React.createElement("button", { key: t.n, type: "button", className: "mini-btn", onClick: () => create(t.n, t) }, t.n))),
         lists.length === 0 && React.createElement("div", { className: "empty" },
             React.createElement("p", { className: "empty-title" }, "Всё важное — в одном месте"),
             React.createElement("p", { className: "mb-4" }, "Покупки, идеи, книги, подарки. Пишите по пункту или вставьте заметку целиком — она сама разложится по строкам."),
-            React.createElement("div", { style: { display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center' } }, LIST_TEMPLATES.map(n => React.createElement("button", { key: n, type: "button", className: "mini-btn", onClick: () => create(n) }, n)))),
+            null),
         React.createElement("div", { className: "space-y-3" }, sorted.map(l => {
             const its = l.items || [];
             const d = its.filter(i => i.done).length;
@@ -2078,7 +2145,9 @@ function ListsPage() {
                     React.createElement("span", { className: "display flex-1", style: { fontSize: 20 } }, l.name),
                     React.createElement("span", { className: "text-xs text-gray-500 tabular-nums" }, its.length ? `${d}/${its.length}` : 'пусто')),
                 its.length > 0 && React.createElement("div", { className: "progress mt-3" }, React.createElement("span", { style: { width: Math.round(d / its.length * 100) + '%' } })),
+                l.note && React.createElement("p", { className: "text-sm text-gray-500 mt-2", style: { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' } }, l.note),
                 preview.map(i => React.createElement("p", { key: i.id, className: "text-sm text-gray-600 mt-2" }, "· " + i.t)),
+                (listimgs || []).filter(x => x.listId === l.id).length > 0 && React.createElement("div", { className: "thumbs mt-3" }, (listimgs || []).filter(x => x.listId === l.id).slice(0, 4).map(im => React.createElement("img", { key: im.id, src: im.d, alt: "", className: "thumb thumb-sm" }))),
                 its.length > 0 && d === its.length && React.createElement("p", { className: "text-xs mt-2", style: { color: 'var(--olive)' } }, "Всё готово ✿"));
         })),
         sheet && React.createElement(ListSheet, { list: sheet, onClose: () => setSheet(null) }));
