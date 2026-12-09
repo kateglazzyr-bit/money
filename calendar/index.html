@@ -470,6 +470,9 @@ body::before { content: ''; position: fixed; left: 0; right: 0; top: 0; height: 
 .hello-text { color: var(--olive) !important; font-family: var(--display) !important; text-transform: none !important; letter-spacing: 0 !important; font-weight: 400 !important; font-size: clamp(44px, 12vw, 72px) !important; }
 .hello-text span:nth-child(3), .hello-evening .hello-text span:nth-child(3) { color: #F08CA9 !important; font-family: var(--script) !important; }
 .hello-date { color: var(--muted) !important; }
+.list-item-input { flex: 1; min-width: 0; background: transparent; border: 0; outline: none; font-size: 15px; color: var(--ink); padding: 8px 0; font-family: var(--sans); }
+.list-item-input.done { text-decoration: line-through; color: #B5C3E0; }
+.list-item-input::placeholder { color: #B5C3E0; }
 </style>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
@@ -650,7 +653,7 @@ function StoreProvider({ children }) {
     const [displayName, setDisplayName] = useState('');
     const [uid, setUid] = useState(null);
     const [month, setMonth] = useState(() => { const d = new Date(); return { y: d.getFullYear(), m: d.getMonth() }; });
-    const [personal, setPersonal] = useState({ events: [], tasks: [], categories: [], projects: [] });
+    const [personal, setPersonal] = useState({ events: [], tasks: [], categories: [], projects: [], lists: [] });
     const [shared, setShared] = useState({}); // sid -> { events, tasks }
     const [invites, setInvites] = useState([]); // [{ sid, name, ownerEmail }]
     const [members, setMembers] = useState([]);
@@ -669,6 +672,7 @@ function StoreProvider({ children }) {
         const mon = shiftD(-wk);
         const wd = (n) => { const d = ymdToDate(mon); d.setDate(d.getDate() + n); return ymd(d); };
         setPersonal({
+            lists: [{ id: 'l1', name: 'Покупки', createdAt: t, items: [{ id: 'i1', t: 'Молоко', done: false }, { id: 'i2', t: 'Цветы маме', done: false }, { id: 'i3', t: 'Хлеб', done: true }] }],
             projects: [{ id: 'p1', name: 'Развитие в нейросетях', color: '#3A6EB5', description: 'Учусь делать сайты и приложения с помощью нейросетей.', why: 'Хочу расти в профессии и уверенно зарабатывать.', category: 'study', createdAt: t,
                     goals: [{ id: 'g1', t: 'Сделать первое приложение', done: true }, { id: 'g2', t: 'Опубликовать сайт-резюме', done: false }, { id: 'g3', t: 'Собрать три проекта в портфолио', done: false }] }],
             categories: [],
@@ -718,7 +722,7 @@ function StoreProvider({ children }) {
             offAll();
             setUser(u);
             setDisplayName(u?.displayName || '');
-            setPersonal({ events: [], tasks: [], categories: [], projects: [] });
+            setPersonal({ events: [], tasks: [], categories: [], projects: [], lists: [] });
             setShared({});
             setInvites([]);
             setMembers([]);
@@ -738,7 +742,7 @@ function StoreProvider({ children }) {
             //  общее  — spaces/{sid}/data/cal  (видят участники общего пространства)
             const personalBase = 'invites/' + myKey + '/' + me + '/cal';
             personalRef.current = personalBase;
-            listen(db.ref(personalBase), v => setPersonal({ events: toList(v?.events), tasks: toList(v?.tasks), categories: toList(v?.categories), projects: toList(v?.projects) }));
+            listen(db.ref(personalBase), v => setPersonal({ events: toList(v?.events), tasks: toList(v?.tasks), categories: toList(v?.categories), projects: toList(v?.projects), lists: toList(v?.lists) }));
             const watchShared = (sid) => listen(db.ref('spaces/' + sid + '/data/cal'), v => setShared(prev => ({ ...prev, [sid]: { events: toList(v?.events), tasks: toList(v?.tasks) } })));
             watchShared(me);
             listen(db.ref('spaces/' + me + '/members'), v => setMembers(Object.entries(v || {}).map(([k, m]) => ({ key: k, email: m.email || k.replace(/,/g, '.') }))));
@@ -778,7 +782,7 @@ function StoreProvider({ children }) {
     ];
     const api = {
         mode, user, uid, displayName, month, setMonth, error, invites, members, calendars,
-        events: all('events'), tasks: all('tasks'), projects: (personal.projects || []).map(x => ({ ...x, cal: 'personal' })),
+        events: all('events'), tasks: all('tasks'), projects: (personal.projects || []).map(x => ({ ...x, cal: 'personal' })), lists: (personal.lists || []).map(x => ({ ...x, cal: 'personal' })),
         categories: (personal.categories || []).length ? personal.categories : DEFAULT_CATS,
         categoriesStored: (personal.categories || []).length > 0,
         sharedTarget: invites[0] ? invites[0].sid : uid,
@@ -1579,6 +1583,7 @@ function TasksPage() {
     const late = open.filter(t => t.date && t.date < today).length;
     return (React.createElement("div", { className: "pb-32 px-4 max-w-md mx-auto" },
         React.createElement(PageTitle, { title: "\u0417\u0430\u0434\u0430\u0447\u0438" }),
+        React.createElement(QuickAddTask, null),
         React.createElement("div", { className: "taskstats mb-5" },
             React.createElement("div", null,
                 React.createElement("b", null, open.length),
@@ -1977,9 +1982,111 @@ function HabitsPage() {
                 })))))));
 }
 
+// ---------- быстрые записи и списки ----------
+// из вставленного текста: каждая строка — отдельный пункт (маркеры «-», «•», «1.» убираются)
+const parseLines = (text) => String(text || '').split(/\r?\n/).map(l => l.replace(/^\s*(?:[-–—•*·▪✓☐☑]|\d+[.)])\s*/, '').trim()).filter(Boolean);
+
+// быстрое добавление задач: Enter — добавить, вставленный список — по задаче на строку
+function QuickAddTask() {
+    const { save, categories } = useStore();
+    const [v, setV] = useState('');
+    const addMany = async (lines) => {
+        for (const t of lines)
+            await save('tasks', 'personal', { id: newId(), title: t, category: guessCategory(t, categories) || '', date: '', done: false, subtasks: [], comments: [] });
+    };
+    const submit = async () => { const lines = parseLines(v); if (!lines.length) return; setV(''); await addMany(lines); };
+    const onPaste = (e) => {
+        const text = (e.clipboardData && e.clipboardData.getData('text')) || '';
+        if (/\r?\n/.test(text.trim())) { e.preventDefault(); addMany(parseLines(text)); }
+    };
+    return React.createElement("div", { className: "mb-5" },
+        React.createElement("div", { style: { display: 'flex', gap: 8 } },
+            React.createElement("input", { id: "quick-task", className: "input", style: { flex: 1, minWidth: 0 }, value: v, onChange: (e) => setV(e.target.value), onPaste: onPaste, onKeyDown: (e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } }, placeholder: "Быстро записать задачу…", enterKeyHint: "done" }),
+            React.createElement("button", { type: "button", "aria-label": "Добавить", className: "btn-primary px-4", onClick: submit, disabled: !v.trim() }, "+")),
+        React.createElement("p", { className: "text-xs text-gray-400 mt-2" }, "Можно вставить сразу список: каждая строка станет задачей."));
+}
+
+const LIST_TEMPLATES = ['Покупки', 'Идеи', 'Хочу посмотреть', 'Книги', 'Подарки', 'В поездку'];
+function ListSheet({ list, onClose }) {
+    const { save, remove } = useStore();
+    const [f, setF] = useState(() => ({ id: newId(), name: '', items: [], createdAt: todayYmd(), ...list }));
+    const [newItem, setNewItem] = useState('');
+    const [bulk, setBulk] = useState(false);
+    const [bulkText, setBulkText] = useState('');
+    const persist = (next) => { setF(next); save('lists', 'personal', { ...next, name: (next.name || '').trim() || 'Без названия' }); };
+    const items = f.items || [];
+    const addLines = (lines) => { if (!lines.length) return; persist({ ...f, items: [...items, ...lines.map(t => ({ id: newId(), t, done: false }))] }); };
+    const toggle = (id) => persist({ ...f, items: items.map(i => i.id === id ? { ...i, done: !i.done } : i) });
+    const drop = (id) => persist({ ...f, items: items.filter(i => i.id !== id) });
+    const editLocal = (id, t) => setF(p => ({ ...p, items: p.items.map(i => i.id === id ? { ...i, t } : i) }));
+    const commitEdit = () => persist({ ...f, items: items.filter(i => i.t.trim()) });
+    const done = items.filter(i => i.done).length;
+    const sorted = [...items.filter(i => !i.done), ...items.filter(i => i.done)];
+    const addOne = () => { const l = parseLines(newItem); if (l.length) { setNewItem(''); addLines(l); } };
+    const onPaste = (e) => { const text = (e.clipboardData && e.clipboardData.getData('text')) || ''; if (/\r?\n/.test(text.trim())) { e.preventDefault(); addLines(parseLines(text)); } };
+    return React.createElement(Sheet, { title: "Список", onClose: onClose },
+        React.createElement("div", { className: "space-y-5" },
+            React.createElement("input", { id: "list-name", className: "input", style: { fontFamily: 'var(--display)', fontSize: 20 }, value: f.name, onChange: (e) => setF(p => ({ ...p, name: e.target.value })), onBlur: () => persist(f), placeholder: "Название списка" }),
+            items.length > 0 && React.createElement("div", null,
+                React.createElement("p", { className: "text-xs text-gray-500 mb-2" }, done === items.length ? 'Всё готово ✿' : `Готово ${done} из ${items.length}`),
+                React.createElement("div", { className: "progress" }, React.createElement("span", { style: { width: Math.round(done / items.length * 100) + '%' } }))),
+            React.createElement("div", { className: "paper divide-y divide-[color:var(--line)]" },
+                sorted.map(it => React.createElement("div", { key: it.id, className: "px-3 py-1 flex items-center gap-3" },
+                    React.createElement("button", { type: "button", "aria-label": "Отметить", className: `checkbox checkbox-sm ${it.done ? 'checkbox-on' : ''}`, onClick: () => toggle(it.id) }),
+                    React.createElement("input", { className: `list-item-input ${it.done ? 'done' : ''}`, value: it.t, onChange: (e) => editLocal(it.id, e.target.value), onBlur: commitEdit }),
+                    React.createElement("button", { type: "button", "aria-label": "Удалить пункт", className: "text-gray-300 px-1", onClick: () => drop(it.id) }, "✕"))),
+                React.createElement("div", { className: "px-3 py-2 flex gap-2 items-center" },
+                    React.createElement("input", { id: "list-newitem", className: "list-item-input", value: newItem, onChange: (e) => setNewItem(e.target.value), onPaste: onPaste, onKeyDown: (e) => { if (e.key === 'Enter') { e.preventDefault(); addOne(); } }, placeholder: "+ добавить пункт", enterKeyHint: "next" }),
+                    newItem && React.createElement("button", { type: "button", className: "mini-btn", onClick: addOne }, "Добавить"))),
+            React.createElement("div", { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+                React.createElement("button", { type: "button", className: "mini-btn", onClick: () => setBulk(!bulk) }, bulk ? 'Скрыть' : 'Писать списком'),
+                done > 0 && React.createElement("button", { type: "button", className: "mini-btn", onClick: () => persist({ ...f, items: items.filter(i => !i.done) }) }, "Убрать выполненные")),
+            bulk && React.createElement("div", null,
+                React.createElement("textarea", { id: "list-bulk", rows: 6, className: "input resize-none", value: bulkText, onChange: (e) => setBulkText(e.target.value), placeholder: "Каждая строка — отдельный пункт.\nМожно вставить заметку целиком." }),
+                React.createElement("button", { type: "button", className: "btn-ghost w-full py-2 mt-2", onClick: () => { addLines(parseLines(bulkText)); setBulkText(''); setBulk(false); } }, "Разложить по пунктам")),
+            React.createElement("div", { className: "sheet-actions" },
+                React.createElement("button", { type: "button", className: "btn-primary w-full py-3", onClick: onClose }, "Готово")),
+            list && React.createElement(ConfirmDelete, { label: "Удалить список", onDelete: async () => { await remove('lists', 'personal', f.id); onClose(); } })));
+}
+// вкладка «Списки»
+function ListsPage() {
+    const { lists, save } = useStore();
+    const [sheet, setSheet] = useState(null);
+    const [name, setName] = useState('');
+    const create = async (nm) => {
+        const item = { id: newId(), name: (nm || '').trim() || 'Новый список', items: [], createdAt: todayYmd() };
+        await save('lists', 'personal', item);
+        setName('');
+        setSheet(item);
+    };
+    const sorted = [...lists].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+    return React.createElement("div", { className: "pb-32 px-4 max-w-md mx-auto" },
+        React.createElement(PageTitle, { title: "Списки" }),
+        React.createElement("div", { style: { display: 'flex', gap: 8 }, className: "mb-5" },
+            React.createElement("input", { id: "new-list", className: "input", style: { flex: 1, minWidth: 0 }, value: name, onChange: (e) => setName(e.target.value), onKeyDown: (e) => { if (e.key === 'Enter') { e.preventDefault(); create(name); } }, placeholder: "Новый список…" }),
+            React.createElement("button", { type: "button", "aria-label": "Создать список", className: "btn-primary px-4", onClick: () => create(name) }, "+")),
+        lists.length === 0 && React.createElement("div", { className: "empty" },
+            React.createElement("p", { className: "empty-title" }, "Всё важное — в одном месте"),
+            React.createElement("p", { className: "mb-4" }, "Покупки, идеи, книги, подарки. Пишите по пункту или вставьте заметку целиком — она сама разложится по строкам."),
+            React.createElement("div", { style: { display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center' } }, LIST_TEMPLATES.map(n => React.createElement("button", { key: n, type: "button", className: "mini-btn", onClick: () => create(n) }, n)))),
+        React.createElement("div", { className: "space-y-3" }, sorted.map(l => {
+            const its = l.items || [];
+            const d = its.filter(i => i.done).length;
+            const preview = its.filter(i => !i.done).slice(0, 3);
+            return React.createElement("button", { key: l.id, type: "button", onClick: () => setSheet(l), className: "taskcard w-full text-left block" },
+                React.createElement("div", { className: "flex items-center gap-2" },
+                    React.createElement("span", { className: "display flex-1", style: { fontSize: 20 } }, l.name),
+                    React.createElement("span", { className: "text-xs text-gray-500 tabular-nums" }, its.length ? `${d}/${its.length}` : 'пусто')),
+                its.length > 0 && React.createElement("div", { className: "progress mt-3" }, React.createElement("span", { style: { width: Math.round(d / its.length * 100) + '%' } })),
+                preview.map(i => React.createElement("p", { key: i.id, className: "text-sm text-gray-600 mt-2" }, "· " + i.t)),
+                its.length > 0 && d === its.length && React.createElement("p", { className: "text-xs mt-2", style: { color: 'var(--olive)' } }, "Всё готово ✿"));
+        })),
+        sheet && React.createElement(ListSheet, { list: sheet, onClose: () => setSheet(null) }));
+}
+
 function BottomNav() {
     const { path, go } = useContext(NavContext);
-    const tabs = [['/', 'День', 'Sun'], ['/tasks', 'Задачи', 'ListChecks'], ['/projects', 'Проекты', 'Folder'], ['/week', 'Неделя', 'CalendarDays']];
+    const tabs = [['/', 'День', 'Sun'], ['/tasks', 'Задачи', 'ListChecks'], ['/lists', 'Списки', 'ListTodo'], ['/projects', 'Проекты', 'Folder'], ['/week', 'Неделя', 'CalendarDays']];
     return (React.createElement("nav", { className: "navbar" },
         React.createElement("div", null, tabs.map(([p, l, ic]) => (React.createElement("button", { key: p, type: "button", onClick: () => go(p), className: `navbtn ${path === p ? 'navbtn-active' : ''}` },
             React.createElement(Icon, { name: ic, size: 22 }),
@@ -1993,7 +2100,7 @@ function Main() {
     useEffect(() => { const t = setTimeout(() => setShowSplash(false), 2200); return () => clearTimeout(t); }, []);
     if (showSplash)
         return React.createElement(Splash, null);
-    const Page = { '/': TodayTab, '/year': YearPage, '/tasks': TasksPage, '/projects': ProjectsPage, '/habits': HabitsPage, '/week': WeekPage, '/progress': ProgressPage, '/settings': SettingsPage }[path] || TodayTab;
+    const Page = { '/': TodayTab, '/year': YearPage, '/tasks': TasksPage, '/projects': ProjectsPage, '/lists': ListsPage, '/habits': HabitsPage, '/week': WeekPage, '/progress': ProgressPage, '/settings': SettingsPage }[path] || TodayTab;
     // повторное нажатие на «Календарь» возвращает из дня к году
     const go = (p) => { if (p === path)
         setK(k + 1); setPath(p); window.scrollTo(0, 0); };
