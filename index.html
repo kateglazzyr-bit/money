@@ -381,7 +381,8 @@ function StoreProvider({ children }) {
     const [debts, setDebts] = useState([]);
     const [notes, setNotes] = useState([]);
     const [balance, setBalance] = useState([]);
-    const setters = { expenses: setExpenses, categories: setCategories, payments: setPayments, debts: setDebts, notes: setNotes, balance: setBalance };
+    const [credits, setCredits] = useState([]);
+    const setters = { expenses: setExpenses, categories: setCategories, payments: setPayments, debts: setDebts, notes: setNotes, balance: setBalance, credits: setCredits };
     const [month, setMonth] = useState(() => { const d = new Date(); return { y: d.getFullYear(), m: d.getMonth() }; });
     const [mode, setMode] = useState('loading'); // loading | cloud | local
     const [error, setError] = useState('');
@@ -408,6 +409,7 @@ function StoreProvider({ children }) {
             setDebts(lsGet('debts'));
             setNotes(lsGet('notes'));
             setBalance(lsGet('balance'));
+            setCredits(lsGet('credits'));
             setMode('local');
         };
         let dataUnsubs = [];
@@ -424,6 +426,7 @@ function StoreProvider({ children }) {
             dataUnsubs.push(db.collection('debts').onSnapshot(s => setDebts(toList(s)), onErr));
             dataUnsubs.push(db.collection('notes').onSnapshot(s => setNotes(toList(s)), () => { }));
             dataUnsubs.push(db.collection('balance').onSnapshot(s => setBalance(toList(s)), () => { }));
+            dataUnsubs.push(db.collection('credits').onSnapshot(s => setCredits(toList(s)), () => { }));
         };
         const start = async () => {
             var _a;
@@ -471,7 +474,7 @@ function StoreProvider({ children }) {
                         setCategories([]);
                         setPayments([]);
                         setDebts([]);
-                        setNotes([]); setBalance([]);
+                        setNotes([]); setBalance([]); setCredits([]);
                         attach(firebaseAdapter(rtdb, 'spaces/' + sid + '/data/'), () => { if (sid !== myUid)
                             switchTo(myUid);
                         else
@@ -539,7 +542,7 @@ function StoreProvider({ children }) {
                     setCategories([]);
                     setPayments([]);
                     setDebts([]);
-                    setNotes([]); setBalance([]);
+                    setNotes([]); setBalance([]); setCredits([]);
                     setMode('signedout');
                 }
             });
@@ -563,7 +566,7 @@ function StoreProvider({ children }) {
                 : ((e === null || e === void 0 ? void 0 : e.message) || 'Не удалось сохранить'));
         }
     };
-    const current = { expenses, categories, payments, debts, notes, balance };
+    const current = { expenses, categories, payments, debts, notes, balance, credits };
     // Универсальные запись/удаление для платежей и долгов
     const saveDoc = (col, item) => wrap(async () => {
         const id = item.id || newId();
@@ -587,7 +590,7 @@ function StoreProvider({ children }) {
         }
     });
     const api = {
-        expenses, categories, payments, debts, notes, balance, mode, error, saveDoc, removeDoc, month, setMonth, user,
+        expenses, categories, payments, debts, notes, balance, credits, mode, error, saveDoc, removeDoc, month, setMonth, user,
         signOut: () => window.firebase && firebase.auth().signOut(),
         isOwner, members, displayName,
         setName: (n) => wrap(async () => {
@@ -692,7 +695,7 @@ function StoreProvider({ children }) {
                 setCategories([]);
                 setPayments([]);
                 setDebts([]);
-                setNotes([]); setBalance([]);
+                setNotes([]); setBalance([]); setCredits([]);
                 ['expenses', 'categories', 'payments', 'debts'].forEach(k => lsSet(k, []));
             }
         }),
@@ -1970,7 +1973,7 @@ function DebtRow({ d, onOpen, onRepay }) {
                 React.createElement("span", { style: { width: pct + '%' } })),
             React.createElement("button", { type: "button", className: "mini-btn", onClick: onRepay }, d.direction === 'owe' ? 'Вернули' : 'Получили'))));
 }
-function Debts() {
+function DebtsPlain() {
     const { debts, saveDoc, removeDoc, error } = useStore();
     const [tab, setTab] = useState('owe');
     const [sheet, setSheet] = useState(null); // null | 'new' | debt
@@ -2018,6 +2021,225 @@ function Debts() {
             React.createElement(Icon, { name: "Plus", size: 26, strokeWidth: 1.4 })),
         sheet && (React.createElement(DebtSheet, { debt: sheet === 'new' ? null : sheet, defaultDir: tab, onClose: () => setSheet(null), onSave: async (d) => { await saveDoc('debts', d); setTab(d.direction); setSheet(null); }, onDelete: async (id) => { await removeDoc('debts', id); setSheet(null); } })),
         repay && React.createElement(RepaySheet, { debt: repay, onClose: () => setRepay(null), onSave: async (d) => { await saveDoc('debts', d); setRepay(null); } })));
+}
+// ===== Кредиты: график платежей, проценты, переплата =====
+const ymdStr = (y, m, d) => `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+function creditDate(startYmd, k, payDay) {
+    const [y, m] = startYmd.split('-').map(Number);
+    const t = (m - 1) + k;
+    const yy = y + Math.floor(t / 12), mm = ((t % 12) + 12) % 12;
+    const dim = new Date(yy, mm + 1, 0).getDate();
+    return ymdStr(yy, mm, Math.min(payDay || Number(startYmd.split('-')[2]) || 1, dim));
+}
+function creditPayment(c) {
+    const P = Number(c.principal) || 0, n = Number(c.termMonths) || 0, r = (Number(c.rate) || 0) / 1200;
+    if (c.type === 'diff' || n <= 0) return 0;
+    if (Number(c.payment) > 0) return Number(c.payment);
+    return r === 0 ? P / n : P * r / (1 - Math.pow(1 + r, -n));
+}
+function creditSchedule(c) {
+    const P = Number(c.principal) || 0, n = Number(c.termMonths) || 0, r = (Number(c.rate) || 0) / 1200;
+    const rows = [];
+    if (!(P > 0) || n <= 0 || !c.startDate) return rows;
+    const ann = creditPayment(c);
+    let bal = P;
+    for (let i = 0; i < n && bal > 0.005; i++) {
+        const interest = bal * r;
+        let principal, pay;
+        if (c.type === 'diff') { principal = P / n; pay = principal + interest; }
+        else { pay = ann; principal = pay - interest; }
+        if (i === n - 1 || principal > bal) { principal = bal; pay = principal + interest; }
+        if (principal < 0) principal = 0;
+        bal = Math.max(0, bal - principal);
+        rows.push({ i, date: creditDate(c.startDate, i + 1, Number(c.payDay)), pay, interest, principal, balance: bal });
+    }
+    return rows;
+}
+// «а если платить больше?» — сколько месяцев и процентов останется
+function creditWithExtra(c, paidCount, extra) {
+    const rows = creditSchedule(c);
+    const bal0 = paidCount > 0 ? (rows[Math.min(paidCount, rows.length) - 1] || { balance: 0 }).balance : Number(c.principal) || 0;
+    const r = (Number(c.rate) || 0) / 1200, n = Number(c.termMonths) || 1, ann = creditPayment(c);
+    let bal = bal0, months = 0, interestSum = 0;
+    while (bal > 0.005 && months < 1200) {
+        const interest = bal * r;
+        let pay = c.type === 'diff' ? (Number(c.principal) / n + interest) : ann;
+        pay += extra;
+        let pr = pay - interest;
+        if (pr <= 0) return null;
+        if (pr > bal) pr = bal;
+        bal -= pr; interestSum += interest; months++;
+    }
+    return { months, interest: interestSum };
+}
+function creditStats(c) {
+    const rows = creditSchedule(c);
+    const paidCount = Math.min(Number(c.paidCount) || 0, rows.length);
+    const totalInterest = rows.reduce((s, x) => s + x.interest, 0);
+    const totalPay = rows.reduce((s, x) => s + x.pay, 0);
+    const paidSum = rows.slice(0, paidCount).reduce((s, x) => s + x.pay, 0);
+    const paidInterest = rows.slice(0, paidCount).reduce((s, x) => s + x.interest, 0);
+    const balance = paidCount > 0 ? rows[paidCount - 1].balance : (Number(c.principal) || 0);
+    const next = rows[paidCount] || null;
+    const leftInterest = totalInterest - paidInterest;
+    return { rows, paidCount, totalInterest, totalPay, paidSum, paidInterest, balance, next, leftInterest, done: rows.length > 0 && paidCount >= rows.length };
+}
+const fmtMonthYear = (ymd) => { const [y, m] = ymd.split('-').map(Number); return ['янв','фев','мар','апр','мая','июн','июл','авг','сен','окт','ноя','дек'][m - 1] + ' ' + y; };
+function CreditSheet({ credit, onSave, onDelete, onClose }) {
+    const [name, setName] = useState(credit ? credit.name : '');
+    const [bank, setBank] = useState(credit ? credit.bank || '' : '');
+    const [principal, setPrincipal] = useState(credit ? String(credit.principal) : '');
+    const [rate, setRate] = useState(credit ? String(credit.rate) : '');
+    const [termMonths, setTermMonths] = useState(credit ? String(credit.termMonths) : '');
+    const [startDate, setStartDate] = useState(credit ? credit.startDate : todayYmd());
+    const [payDay, setPayDay] = useState(credit && credit.payDay ? String(credit.payDay) : '');
+    const [type, setType] = useState(credit ? credit.type : 'annuity');
+    const [payment, setPayment] = useState(credit && credit.payment ? String(credit.payment) : '');
+    const [note, setNote] = useState(credit ? credit.note || '' : '');
+    const [err, setErr] = useState('');
+    const [confirmDel, setConfirmDel] = useState(false);
+    const P = parseFloat(principal), R = parseFloat(rate), N = parseInt(termMonths, 10);
+    const preview = (P > 0 && N > 0 && R >= 0) ? creditStats({ principal: P, rate: R, termMonths: N, startDate: startDate || todayYmd(), payDay: parseInt(payDay, 10) || null, type, payment: parseFloat(payment) || 0 }) : null;
+    const submit = (e) => {
+        e.preventDefault();
+        if (!name.trim()) return setErr('Назовите кредит');
+        if (!(P > 0)) return setErr('Укажите сумму кредита');
+        if (!(R >= 0)) return setErr('Укажите процентную ставку (можно 0)');
+        if (!(N > 0)) return setErr('Укажите срок в месяцах');
+        if (!startDate) return setErr('Укажите дату выдачи');
+        onSave({ ...(credit || {}), id: credit ? credit.id : newId(), name: name.trim(), bank: bank.trim(), principal: P, rate: R, termMonths: N, startDate, payDay: parseInt(payDay, 10) || null, type, payment: type === 'annuity' ? (parseFloat(payment) || 0) : 0, note: note.trim(), paidCount: credit ? (credit.paidCount || 0) : 0, createdAt: credit ? credit.createdAt : Date.now() });
+    };
+    return (React.createElement(Sheet, { title: credit ? 'Кредит' : 'Новый кредит', onClose: onClose },
+        React.createElement("form", { onSubmit: submit, className: "space-y-4" },
+            React.createElement(Field, { label: "Название" }, React.createElement("input", { id: "cr-name", className: "input", value: name, onChange: (e) => setName(e.target.value), placeholder: "Ипотека, авто, карта…" })),
+            React.createElement(Field, { label: "Банк" }, React.createElement("input", { id: "cr-bank", className: "input", value: bank, onChange: (e) => setBank(e.target.value), placeholder: "Необязательно" })),
+            React.createElement("div", { className: "grid grid-cols-2 gap-3" },
+                React.createElement(Field, { label: "Сумма кредита, ₽" }, React.createElement("input", { id: "cr-principal", className: "input input-num", type: "number", inputMode: "decimal", value: principal, onChange: (e) => setPrincipal(e.target.value), placeholder: "0" })),
+                React.createElement(Field, { label: "Ставка, % годовых" }, React.createElement("input", { id: "cr-rate", className: "input input-num", type: "number", inputMode: "decimal", step: "0.01", value: rate, onChange: (e) => setRate(e.target.value), placeholder: "0" }))),
+            React.createElement("div", { className: "grid grid-cols-2 gap-3" },
+                React.createElement(Field, { label: "Срок, месяцев" }, React.createElement("input", { id: "cr-term", className: "input input-num", type: "number", inputMode: "numeric", value: termMonths, onChange: (e) => setTermMonths(e.target.value), placeholder: "0" })),
+                React.createElement(Field, { label: "День платежа" }, React.createElement("input", { id: "cr-day", className: "input input-num", type: "number", inputMode: "numeric", min: "1", max: "31", value: payDay, onChange: (e) => setPayDay(e.target.value), placeholder: "15" }))),
+            React.createElement(Field, { label: "Дата выдачи" }, React.createElement("input", { id: "cr-start", className: "input", type: "date", value: startDate, onChange: (e) => setStartDate(e.target.value) })),
+            React.createElement(Field, { label: "Тип платежа" }, React.createElement(Segmented, { value: type, onChange: setType, options: [['annuity', 'Аннуитет (равные)'], ['diff', 'Дифференцированный']] })),
+            type === 'annuity' && React.createElement(Field, { label: "Платёж по договору, ₽ (если знаете)" },
+                React.createElement("input", { id: "cr-payment", className: "input input-num", type: "number", inputMode: "decimal", value: payment, onChange: (e) => setPayment(e.target.value), placeholder: "посчитаю сама" })),
+            React.createElement(Field, { label: "Заметка" }, React.createElement("input", { id: "cr-note", className: "input", value: note, onChange: (e) => setNote(e.target.value), placeholder: "Необязательно" })),
+            preview && preview.rows.length > 0 && React.createElement("div", { className: "paper px-4 py-3 text-sm text-gray-700 space-y-1", id: "cr-preview" },
+                React.createElement("p", null, type === 'diff' ? `Первый платёж ${money(preview.rows[0].pay)}, последний ${money(preview.rows[preview.rows.length - 1].pay)}` : `Платёж в месяц: ${money(preview.rows[0].pay)}`),
+                React.createElement("p", null, `Проценты за весь срок: ${money(preview.totalInterest)}`),
+                React.createElement("p", null, `Всего отдадите: ${money(preview.totalPay)}`)),
+            err && React.createElement("p", { className: "note" }, err),
+            React.createElement("div", { className: "flex gap-3 pt-2" },
+                React.createElement("button", { type: "button", onClick: onClose, className: "btn-ghost flex-1 py-3" }, "Отмена"),
+                React.createElement("button", { type: "submit", className: "btn-primary flex-1 py-3" }, "Сохранить")),
+            credit && (confirmDel ? React.createElement("div", { className: "flex gap-2 items-center justify-center text-sm" },
+                React.createElement("span", { className: "text-gray-600" }, "Удалить кредит?"),
+                React.createElement("button", { type: "button", className: "link-danger", onClick: () => onDelete(credit.id) }, "Да, удалить"),
+                React.createElement("button", { type: "button", className: "text-gray-500 underline", onClick: () => setConfirmDel(false) }, "Нет"))
+                : React.createElement("button", { type: "button", className: "link-danger w-full text-center", onClick: () => setConfirmDel(true) }, "Удалить кредит")))));
+}
+function CreditCard({ c, onEdit }) {
+    const { saveDoc } = useStore();
+    const [open, setOpen] = useState(false);
+    const [extra, setExtra] = useState('');
+    const s = creditStats(c);
+    const pct = s.rows.length ? Math.min(100, Math.round(s.paidCount / s.rows.length * 100)) : 0;
+    const pctMoney = (Number(c.principal) > 0) ? Math.min(100, Math.round((Number(c.principal) - s.balance) / Number(c.principal) * 100)) : 0;
+    const ex = parseFloat(extra) > 0 ? creditWithExtra(c, s.paidCount, parseFloat(extra)) : null;
+    const base = creditWithExtra(c, s.paidCount, 0);
+    const setPaid = (k) => saveDoc('credits', { ...c, paidCount: Math.max(0, Math.min(s.rows.length, k)) });
+    const w = s.next ? whenLabel(s.next.date) : null;
+    const row = (label, val, strong) => React.createElement("div", { className: "flex justify-between gap-3 py-1.5 text-sm" },
+        React.createElement("span", { className: "text-gray-500" }, label),
+        React.createElement("span", { className: `tabular-nums text-right ${strong ? 'font-medium text-gray-800' : 'text-gray-700'}` }, val));
+    return (React.createElement("div", { className: "paper mb-4", "data-credit": c.name },
+        React.createElement("div", { className: "px-4 pt-4 pb-3" },
+            React.createElement("div", { className: "flex items-start gap-3" },
+                React.createElement("button", { type: "button", onClick: onEdit, className: "flex-1 min-w-0 text-left" },
+                    React.createElement("p", { className: "font-medium text-gray-800 truncate" }, c.name),
+                    React.createElement("p", { className: "text-xs text-gray-500 mt-1" }, `${c.bank ? c.bank + ' · ' : ''}${c.rate}% годовых · ${c.type === 'diff' ? 'дифференц.' : 'аннуитет'} · ${c.termMonths} мес.`)),
+                React.createElement("div", { className: "text-right shrink-0" },
+                    React.createElement("p", { className: "eyebrow" }, "Остаток долга"),
+                    React.createElement("p", { className: "display text-2xl text-gray-800 tabular-nums leading-none mt-1" }, money(Math.round(s.balance))))),
+            React.createElement("div", { className: "flex items-center gap-3 mt-3" },
+                React.createElement("div", { className: "progress flex-1", "aria-label": `Выплачено ${pct}%` }, React.createElement("span", { style: { width: pct + '%' } })),
+                React.createElement("span", { className: "text-xs text-gray-500 tabular-nums" }, `${s.paidCount} из ${s.rows.length} мес.`)),
+            s.done
+                ? React.createElement("p", { className: "text-sm mt-3", style: { color: 'var(--soon)' } }, "✦ Кредит выплачен полностью")
+                : s.next && React.createElement("div", { className: "mt-3 flex items-center justify-between gap-3" },
+                    React.createElement("div", null,
+                        React.createElement("p", { className: "eyebrow" }, "Следующий платёж"),
+                        React.createElement("p", { className: "text-gray-800 mt-1 tabular-nums" },
+                            React.createElement("span", { className: "display text-xl" }, money(Math.round(s.next.pay))),
+                            React.createElement("span", { className: "text-xs text-gray-500" }, ` · ${fmtDay(s.next.date)}`)),
+                        w && w.tone === 'late' && React.createElement("p", { className: "text-xs mt-1", style: { color: 'var(--late)' } }, "просрочен"),
+                        React.createElement("p", { className: "text-xs text-gray-500 mt-1 tabular-nums" }, `из них проценты ${money(Math.round(s.next.interest))}, основной долг ${money(Math.round(s.next.principal))}`)),
+                    React.createElement("button", { type: "button", className: "mini-btn shrink-0", onClick: () => setPaid(s.paidCount + 1) }, "Внесла"))),
+        React.createElement("button", { type: "button", className: "w-full px-4 py-2 text-xs text-gray-500 border-t text-left", style: { borderColor: 'var(--line)' }, onClick: () => setOpen(!open) }, open ? 'Скрыть подробности ▲' : 'Подробнее: проценты, график, переплата ▼'),
+        open && React.createElement("div", { className: "px-4 pb-4 pt-2 border-t", style: { borderColor: 'var(--line)' } },
+            row('Сумма кредита', money(c.principal)),
+            row('Процентная ставка', `${c.rate}% годовых (${Math.round(Number(c.rate) / 12 * 100) / 100}% в месяц)`),
+            row('Платёж в месяц', c.type === 'diff' && s.rows.length ? `${money(Math.round(s.rows[0].pay))} → ${money(Math.round(s.rows[s.rows.length - 1].pay))}` : money(Math.round(s.rows[0] ? s.rows[0].pay : 0))),
+            row('Проценты за весь срок', money(Math.round(s.totalInterest))),
+            row('Всего к выплате', money(Math.round(s.totalPay)), true),
+            row('Уже выплачено', money(Math.round(s.paidSum))),
+            row('Из них проценты', money(Math.round(s.paidInterest))),
+            row('Осталось процентов', money(Math.round(s.leftInterest)), true),
+            row('Погашено долга', `${pctMoney}%`),
+            row('Закончится', s.rows.length ? fmtMonthYear(s.rows[s.rows.length - 1].date) : '—'),
+            c.note && React.createElement("p", { className: "text-xs text-gray-500 py-1.5" }, c.note),
+            !s.done && React.createElement("div", { className: "mt-3 p-3", style: { background: 'var(--azure)' } },
+                React.createElement("p", { className: "eyebrow mb-2" }, "А если платить больше?"),
+                React.createElement("input", { className: "input", type: "number", inputMode: "decimal", placeholder: "Доплачивать в месяц, ₽", value: extra, onChange: (e) => setExtra(e.target.value) }),
+                ex && base && React.createElement("p", { className: "text-sm text-gray-700 mt-2" }, `Закроете за ${ex.months} мес. вместо ${base.months} — на ${Math.max(0, base.months - ex.months)} мес. раньше. Проценты сэкономите: ${money(Math.round(Math.max(0, base.interest - ex.interest)))}.`),
+                extra && !ex && React.createElement("p", { className: "text-xs text-gray-500 mt-2" }, "Не удалось посчитать для этих данных.")),
+            React.createElement("div", { className: "flex items-center justify-between mt-4" },
+                React.createElement("p", { className: "eyebrow" }, "График платежей"),
+                s.paidCount > 0 && React.createElement("button", { type: "button", className: "text-xs text-gray-500 underline", onClick: () => setPaid(s.paidCount - 1) }, "Отменить последний платёж")),
+            React.createElement("div", { className: "mt-2 text-xs tabular-nums", style: { maxHeight: 320, overflowY: 'auto' } },
+                React.createElement("div", { className: "grid gap-1 py-1 text-gray-400", style: { gridTemplateColumns: '1.4fr 1.2fr 1fr 1fr 1.2fr' } },
+                    React.createElement("span", null, "Дата"), React.createElement("span", { className: "text-right" }, "Платёж"), React.createElement("span", { className: "text-right" }, "%"), React.createElement("span", { className: "text-right" }, "Долг"), React.createElement("span", { className: "text-right" }, "Остаток")),
+                s.rows.map(x => React.createElement("div", { key: x.i, className: "grid gap-1 py-1 border-t", style: { gridTemplateColumns: '1.4fr 1.2fr 1fr 1fr 1.2fr', borderColor: 'var(--line)', opacity: x.i < s.paidCount ? 0.45 : 1 } },
+                    React.createElement("span", null, (x.i < s.paidCount ? '✓ ' : '') + fmtDay(x.date)),
+                    React.createElement("span", { className: "text-right" }, Math.round(x.pay).toLocaleString('ru-RU')),
+                    React.createElement("span", { className: "text-right" }, Math.round(x.interest).toLocaleString('ru-RU')),
+                    React.createElement("span", { className: "text-right" }, Math.round(x.principal).toLocaleString('ru-RU')),
+                    React.createElement("span", { className: "text-right" }, Math.round(x.balance).toLocaleString('ru-RU'))))),
+            React.createElement("button", { type: "button", className: "btn-ghost w-full py-2 mt-4", onClick: onEdit }, "Изменить данные кредита"))));
+}
+function Credits() {
+    const { credits, saveDoc, removeDoc } = useStore();
+    const [sheet, setSheet] = useState(null);
+    const list = (credits || []).slice().sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    const st = list.map(c => ({ c, s: creditStats(c) }));
+    const active = st.filter(x => !x.s.done);
+    const totalBal = active.reduce((a, x) => a + x.s.balance, 0);
+    const monthly = active.reduce((a, x) => a + (x.s.next ? x.s.next.pay : 0), 0);
+    const leftInt = active.reduce((a, x) => a + x.s.leftInterest, 0);
+    return (React.createElement("div", null,
+        list.length > 0 && React.createElement("div", { className: "paper px-4 py-4 mb-6" },
+            React.createElement("p", { className: "eyebrow" }, "Всего осталось выплатить"),
+            React.createElement("p", { className: "display text-3xl text-gray-800 tabular-nums mt-1", id: "cr-total" }, money(Math.round(totalBal))),
+            React.createElement("div", { className: "grid grid-cols-2 gap-3 mt-3 text-sm" },
+                React.createElement("div", null, React.createElement("p", { className: "eyebrow" }, "Платить в месяц"), React.createElement("p", { className: "tabular-nums text-gray-800 mt-1", id: "cr-monthly" }, money(Math.round(monthly)))),
+                React.createElement("div", null, React.createElement("p", { className: "eyebrow" }, "Ещё процентов"), React.createElement("p", { className: "tabular-nums text-gray-800 mt-1" }, money(Math.round(leftInt)))))),
+        list.length === 0 && React.createElement("div", { className: "paper p-8 text-center text-gray-500 mb-7" },
+            React.createElement("p", { className: "title-mark mb-2" }, "✦"),
+            React.createElement("p", { className: "display text-2xl text-gray-700 mb-1" }, "Кредитов нет"),
+            React.createElement("p", { className: "text-sm" }, "Нажмите +, укажите сумму, ставку и срок — я посчитаю платёж, проценты и график.")),
+        list.map(c => React.createElement(CreditCard, { key: c.id, c, onEdit: () => setSheet(c) })),
+        React.createElement("button", { onClick: () => setSheet('new'), "aria-label": "Добавить кредит", className: "fab" }, React.createElement(Icon, { name: "Plus", size: 26, strokeWidth: 1.4 })),
+        sheet && React.createElement(CreditSheet, { credit: sheet === 'new' ? null : sheet, onClose: () => setSheet(null), onSave: async (c) => { await saveDoc('credits', c); setSheet(null); }, onDelete: async (id) => { await removeDoc('credits', id); setSheet(null); } })));
+}
+function Debts() {
+    const [mode, setMode] = useState('debts');
+    return (React.createElement("div", null,
+        React.createElement("div", { className: "px-4 max-w-md mx-auto pt-4" },
+            React.createElement(Segmented, { value: mode, onChange: setMode, options: [['debts', 'Долги'], ['credits', 'Кредиты']] })),
+        mode === 'debts' ? React.createElement(DebtsPlain, null)
+            : React.createElement("div", { className: "pb-32 px-4 max-w-md mx-auto" },
+                React.createElement(PageHeader, { title: "Кредиты" }),
+                React.createElement(Credits, null))));
 }
 // Быстрые ссылки для виджетов: #add, #payments, #debts, #report
 const START_HASH = (location.hash || '').replace('#', '');
