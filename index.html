@@ -2042,75 +2042,116 @@ function DebtsPlain() {
         sheet && (React.createElement(DebtSheet, { debt: sheet === 'new' ? null : sheet, defaultDir: tab, onClose: () => setSheet(null), onSave: async (d) => { await saveDoc('debts', d); setTab(d.direction); setSheet(null); }, onDelete: async (id) => { await removeDoc('debts', id); setSheet(null); } })),
         repay && React.createElement(RepaySheet, { debt: repay, onClose: () => setRepay(null), onSave: async (d) => { await saveDoc('debts', d); setRepay(null); } })));
 }
-// ===== Кредиты: график платежей, проценты, переплата =====
-const ymdStr = (y, m, d) => `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-function creditDate(startYmd, k, payDay) {
-    const [y, m] = startYmd.split('-').map(Number);
-    const t = (m - 1) + k;
-    const yy = y + Math.floor(t / 12), mm = ((t % 12) + 12) % 12;
-    const dim = new Date(yy, mm + 1, 0).getDate();
-    return ymdStr(yy, mm, Math.min(payDay || Number(startYmd.split('-')[2]) || 1, dim));
-}
-function creditPayment(c) {
-    const P = Number(c.principal) || 0, n = Number(c.termMonths) || 0, r = (Number(c.rate) || 0) / 1200;
-    if (c.type === 'diff' || n <= 0) return 0;
-    if (Number(c.payment) > 0) return Number(c.payment);
-    return r === 0 ? P / n : P * r / (1 - Math.pow(1 + r, -n));
-}
-function creditSchedule(c) {
-    const P = Number(c.principal) || 0, n = Number(c.termMonths) || 0, r = (Number(c.rate) || 0) / 1200;
-    const rows = [];
-    if (!(P > 0) || n <= 0 || !c.startDate) return rows;
-    const ann = creditPayment(c);
-    let bal = P;
-    for (let i = 0; i < n && bal > 0.005; i++) {
-        const interest = bal * r;
-        let principal, pay;
-        if (c.type === 'diff') { principal = P / n; pay = principal + interest; }
-        else { pay = ann; principal = pay - interest; }
-        if (i === n - 1 || principal > bal) { principal = bal; pay = principal + interest; }
-        if (principal < 0) principal = 0;
-        bal = Math.max(0, bal - principal);
-        rows.push({ i, date: creditDate(c.startDate, i + 1, Number(c.payDay)), pay, interest, principal, balance: bal });
-    }
-    return rows;
-}
-// «а если платить больше?» — сколько месяцев и процентов останется
-function creditWithExtra(c, paidCount, extra) {
-    const rows = creditSchedule(c);
-    const bal0 = paidCount > 0 ? (rows[Math.min(paidCount, rows.length) - 1] || { balance: 0 }).balance : Number(c.principal) || 0;
-    const r = (Number(c.rate) || 0) / 1200, n = Number(c.termMonths) || 1, ann = creditPayment(c);
-    let bal = bal0, months = 0, interestSum = 0;
-    while (bal > 0.005 && months < 1200) {
-        const interest = bal * r;
-        let pay = c.type === 'diff' ? (Number(c.principal) / n + interest) : ann;
-        pay += extra;
-        let pr = pay - interest;
-        if (pr <= 0) return null;
-        if (pr > bal) pr = bal;
-        bal -= pr; interestSum += interest; months++;
-    }
-    return { months, interest: interestSum };
-}
-function creditStats(c) {
-    const rows = creditSchedule(c);
-    const paidCount = Math.min(Number(c.paidCount) || 0, rows.length);
-    const totalInterest = rows.reduce((s, x) => s + x.interest, 0);
-    const totalPay = rows.reduce((s, x) => s + x.pay, 0);
-    const paidSum = rows.slice(0, paidCount).reduce((s, x) => s + x.pay, 0);
-    const paidInterest = rows.slice(0, paidCount).reduce((s, x) => s + x.interest, 0);
-    const balance = paidCount > 0 ? rows[paidCount - 1].balance : (Number(c.principal) || 0);
-    const next = rows[paidCount] || null;
-    const leftInterest = totalInterest - paidInterest;
-    return { rows, paidCount, totalInterest, totalPay, paidSum, paidInterest, balance, next, leftInterest, done: rows.length > 0 && paidCount >= rows.length };
-}
+// Кредиты · только введённые данные
 const fmtMonthYear = (ymd) => { const [y, m] = ymd.split('-').map(Number); return ['янв','фев','мар','апр','мая','июн','июл','авг','сен','окт','ноя','дек'][m - 1] + ' ' + y; };
+const bh=React.createElement;
+const bankDate=d=>d.split('-').reverse().join('.');
+const br=n=>money(n/100);
+function bankNumber(x){
+    const s=String(x??'').replace(/\s/g,'').replace(',','.');
+    return /^\d{1,11}(\.\d{1,2})?$/.test(s)?Math.round(Number(s)*100):NaN;
+}
+function bankDraft(c){
+    const b=c?.bankPoint||{};
+    const v={asOf:b.asOf||todayYmd(),next:b.next||'',end:b.end||''};
+    for(const k of ['balance','pay','interest','body','total'])v[k]=b[k]==null?'':String(b[k]/100);
+    return v;
+}
+function bankRead(v,c,fallback){
+    const {asOf,next,end}=v,initial=bankNumber(c.principal);
+    const b={};
+    if(!(initial>0))throw Error('Проверьте исходную сумму до копеек.');
+    if(v.balance!==''){
+        if(!asOf||asOf<c.startDate||asOf>todayYmd())throw Error('Дата остатка должна быть между выдачей и сегодняшним днём.');
+        b.balance=bankNumber(v.balance);
+        if(!(b.balance>=0&&b.balance<=initial))throw Error('Проверьте основной долг. Он не должен превышать сумму выдачи.');
+        b.asOf=asOf;
+    }
+    if(next&&b.balance!==0){
+        if(next<(b.asOf||c.startDate))throw Error('Платёж не может быть раньше выдачи или даты остатка.');
+        b.next=next;
+        b.pay=bankNumber(v.pay||fallback);
+        if(!(b.pay>0))throw Error('Укажите сумму ближайшего платежа.');
+        if(v.interest!==''||v.body!==''){
+            b.body=bankNumber(v.body);
+            b.interest=bankNumber(v.interest);
+            if(b.body+b.interest!==b.pay||b.body>(b.balance??initial))throw Error('Введите обе части без комиссий. Их сумма должна совпадать с платежом, а основной долг не может превышать остаток.');
+        }
+    }else if(b.balance!==0&&(v.body!==''||v.interest!==''||v.touched&&v.pay))throw Error('Укажите дату платежа из банка.');
+    if(end){
+        if(end<(b.next||c.startDate))throw Error('Проверьте дату окончания.');
+        b.end=end;
+    }
+    if(v.total!==''){
+        b.total=bankNumber(v.total);
+        if(!(b.total>=initial))throw Error('Нужен итог всех выплат за весь срок, включая сумму выдачи.');
+    }
+    return Object.keys(b).length?b:null;
+}
+function BankFields({v,set,fallback}){
+    const h=bh;
+    const f=(k,label,date=false)=>h(Field,{label},h('input',{name:'bank-'+k,className:'input',style:{minWidth:0},type:date?'date':'text',inputMode:date?undefined:'decimal',value:k==='pay'&&v[k]===''&&!v.touched?fallback:v[k],onChange:e=>{
+        const x={...v,[k]:e.target.value};
+        if(k==='pay')x.touched=true;
+        if(k==='next'&&v.next!==x.next){x.body='';x.interest=''}
+        set(x);
+    }}));
+    return h('div',{className:'space-y-4 text-sm'},
+        f('balance','Остаток основного долга, ₽'),
+        f('asOf','Остаток на дату',true),
+        bankNumber(v.balance)!==0&&h(React.Fragment,null,
+            f('next','Ближайший платёж по банку',true),
+            f('pay','Сумма платежа, ₽'),
+            h('p',{className:'text-xs'},'Сверьте сумму с банком. Без даты платёж по договору не попадёт в план. Если платёж состоит только из долга и процентов, можно указать обе части.'),
+            f('body','Из них в основной долг, ₽'),f('interest','Из них проценты, ₽'),
+            f('end','Дата окончания, если известна',true)),
+        f('total','Всего выплат за весь срок, ₽'),
+        h('p',{className:'text-xs'},'Укажите сумму всех выплат с даты выдачи, а не текущий остаток. Если итог неизвестен, оставьте пустым.'));
+}
+function bankDefault(c){return c.payment>0?String(c.payment):''}
+function BankSheet({c,close}){
+    const [v,set]=useState(()=>bankDraft(c)),[busy,lock]=useState(false),[err,warn]=useState('');
+    const {saveFacts}=useStore();
+    const fallback=bankDefault(c);
+    async function submit(e){
+        e.preventDefault();
+        try{
+            const bankPoint=bankRead(v,c,v.touched?'':fallback);
+            lock(true);
+            if(!bankPoint&&!c.bankPoint)throw Error("Введите хотя бы одно значение из банка.");const ok=await saveFacts(c,{bankPoint,factsRevision:newId()});
+            lock(false);
+            if(ok)close();else warn('Не удалось сохранить. Проверьте доступ и откройте сверку заново.');
+        }catch(e){warn(e.message)}
+    }
+    return bh(Sheet,{title:'Сверить с банком',onClose:()=>!busy&&close()},
+        bh('form',{onSubmit:submit,className:'space-y-4'},
+            bh('p',null,c.name+' · '+money(c.principal)),
+            bh(BankFields,{v,set,fallback}),
+            err&&bh('p',{role:'alert',className:'text-red-700'},err),
+            bh('button',{type:'submit',disabled:busy,className:'btn-primary w-full py-3'},'Сохранить сверку'),
+            bh('button',{type:'button',disabled:busy,className:'btn-ghost w-full py-3',onClick:close},'Отмена')));
+}
+function creditCost(c){
+    const initial=bankNumber(c.principal),total=c.bankPoint?.total;
+    return initial>0&&Number.isSafeInteger(total)&&total>=initial?total-initial:null;
+}
+function LoanSummary({list}){
+    const known=list.map(creditCost).filter(v=>v!=null);
+    const sum=known.reduce((s,n)=>s+n,0);
+    return bh('section',{id:'loan-overview',className:'bg-lav p-4 mb-4 space-y-2 text-sm'},
+        bh('p',{className:'eyebrow'},'Переплата за весь срок'),
+        bh('p',{className:'display text-3xl'},known.length?br(sum):'Нет данных'),
+        bh('p',null,'По графикам банков · указано '+known.length+' из '+list.length+' · включая закрытые'),
+        bh('p',{className:'text-xs'},'Все выплаты за срок минус сумма выдачи. Могут входить комиссии. Кредиты без итога не включены.'));
+}
 function CreditSheet({ credit, onSave, onDelete, onClose }) {
+    const [existing,choose]=useState(!!credit?.bankPoint);
+    const [draft,setDraft]=useState(()=>bankDraft(credit));
     const [name, setName] = useState(credit ? credit.name : '');
     const [bank, setBank] = useState(credit ? credit.bank || '' : '');
     const [principal, setPrincipal] = useState(credit ? String(credit.principal) : '');
     const [rate, setRate] = useState(credit ? String(credit.rate) : '');
-    const [termMonths, setTermMonths] = useState(credit ? String(credit.termMonths) : '');
+    const [termMonths, setTermMonths] = useState(credit?.termMonths ? String(credit.termMonths) : '');
     const [startDate, setStartDate] = useState(credit ? credit.startDate : todayYmd());
     const [payDay, setPayDay] = useState(credit && credit.payDay ? String(credit.payDay) : '');
     const [type, setType] = useState(credit ? credit.type : 'annuity');
@@ -2119,37 +2160,41 @@ function CreditSheet({ credit, onSave, onDelete, onClose }) {
     const [err, setErr] = useState('');
     const [confirmDel, setConfirmDel] = useState(false);
     const P = parseFloat(principal), R = parseFloat(rate), N = parseInt(termMonths, 10);
-    const preview = (P > 0 && N > 0 && R >= 0) ? creditStats({ principal: P, rate: R, termMonths: N, startDate: startDate || todayYmd(), payDay: parseInt(payDay, 10) || null, type, payment: parseFloat(payment) || 0 }) : null;
     const submit = (e) => {
         e.preventDefault();
         if (!name.trim()) return setErr('Назовите кредит');
-        if (!(P > 0)) return setErr('Укажите сумму кредита');
+        if (!(bankNumber(principal)>0)) return setErr('Укажите сумму кредита до копеек.');
         if (!(R >= 0)) return setErr('Укажите процентную ставку (можно 0)');
-        if (!(N > 0)) return setErr('Укажите срок в месяцах');
+        if (termMonths!==''&&!(N > 0)) return setErr('Проверьте срок в месяцах');
         if (!startDate) return setErr('Укажите дату выдачи');
         if(credit&&creditEntries(credit).some(p=>p.date<startDate))return setErr('Есть платежи раньше новой даты выдачи.');
         if(credit&&creditEntries(credit).reduce((n,p)=>n+p.body,0)>Math.round(P*100))return setErr('Сумма меньше уже внесённого основного долга.');
-        onSave({ ...(credit || {}), id: credit ? credit.id : newId(), name: name.trim(), bank: bank.trim(), principal: P, rate: R, termMonths: N, startDate, payDay: parseInt(payDay, 10) || null, type, payment: type === 'annuity' ? (parseFloat(payment) || 0) : 0, note: note.trim(), paidCount: credit ? (credit.paidCount || 0) : 0, createdAt: credit ? credit.createdAt : Date.now() });
+        if(N>1200||Number(payment)<0)return setErr('Проверьте срок и размер платежа.');
+        let bankPoint=credit?.bankPoint||null;
+        if(existing){
+            const values={principal:P,startDate,rate:R,termMonths:N,payment:Number(payment),type};
+            try{bankPoint=bankRead(draft,values,draft.touched?'':bankDefault(values))}
+            catch(e){return setErr(e.message)}
+        }
+        onSave({ ...(credit || {}), bankPoint, id: credit ? credit.id : newId(), name: name.trim(), bank: bank.trim(), principal: P, rate: R, termMonths: N||null, startDate, payDay: parseInt(payDay, 10) || null, type, payment: type === 'annuity' ? (parseFloat(payment) || 0) : 0, note: note.trim(), paidCount: credit ? (credit.paidCount || 0) : 0, createdAt: credit ? credit.createdAt : Date.now() });
     };
     return (React.createElement(Sheet, { title: credit ? 'Кредит' : 'Новый кредит', onClose: onClose },
         React.createElement("form", { onSubmit: submit, className: "space-y-4" },
+            !credit&&bh(Segmented,{value:existing?'old':'new',onChange:x=>{setErr('');choose(x==='old')},options:[['new','Новый'],['old','Уже выплачиваю']]}),
             React.createElement(Field, { label: "Название" }, React.createElement("input", { id: "cr-name", className: "input", value: name, onChange: (e) => setName(e.target.value), placeholder: "Ипотека, авто, карта…" })),
             React.createElement(Field, { label: "Банк" }, React.createElement("input", { id: "cr-bank", className: "input", value: bank, onChange: (e) => setBank(e.target.value), placeholder: "Необязательно" })),
             React.createElement("div", { className: "grid grid-cols-2 gap-3" },
-                React.createElement(Field, { label: "Сумма кредита, ₽" }, React.createElement("input", { id: "cr-principal", className: "input input-num", type: "number", inputMode: "decimal", value: principal, onChange: (e) => setPrincipal(e.target.value), placeholder: "0" })),
+                React.createElement(Field, { label: "Сумма кредита, ₽" }, React.createElement("input", { id: "cr-principal", step:"0.01", className: "input input-num", type: "number", inputMode: "decimal", value: principal, onChange: (e) => setPrincipal(e.target.value), placeholder: "0" })),
                 React.createElement(Field, { label: "Ставка, % годовых" }, React.createElement("input", { id: "cr-rate", className: "input input-num", type: "number", inputMode: "decimal", step: "0.01", value: rate, onChange: (e) => setRate(e.target.value), placeholder: "0" }))),
             React.createElement("div", { className: "grid grid-cols-2 gap-3" },
-                React.createElement(Field, { label: "Срок, месяцев" }, React.createElement("input", { id: "cr-term", className: "input input-num", type: "number", inputMode: "numeric", value: termMonths, onChange: (e) => setTermMonths(e.target.value), placeholder: "0" })),
+                React.createElement(Field, { label: "Срок, мес. (если известен)" }, React.createElement("input", { id: "cr-term", className: "input input-num", type: "number", inputMode: "numeric", value: termMonths, onChange: (e) => setTermMonths(e.target.value), placeholder: "0" })),
                 React.createElement(Field, { label: "День платежа" }, React.createElement("input", { id: "cr-day", className: "input input-num", type: "number", inputMode: "numeric", min: "1", max: "31", value: payDay, onChange: (e) => setPayDay(e.target.value), placeholder: "15" }))),
             React.createElement(Field, { label: "Дата выдачи" }, React.createElement("input", { id: "cr-start", className: "input", type: "date", value: startDate, onChange: (e) => setStartDate(e.target.value) })),
             React.createElement(Field, { label: "Тип платежа" }, React.createElement(Segmented, { value: type, onChange: setType, options: [['annuity', 'Аннуитет (равные)'], ['diff', 'Дифференцированный']] })),
             type === 'annuity' && React.createElement(Field, { label: "Платёж по договору, ₽ (если знаете)" },
-                React.createElement("input", { id: "cr-payment", className: "input input-num", type: "number", inputMode: "decimal", value: payment, onChange: (e) => setPayment(e.target.value), placeholder: "посчитаю сама" })),
+                React.createElement("input", { id: "cr-payment", step:"0.01", min:"0", className: "input input-num", type: "number", inputMode: "decimal", value: payment, onChange: (e) => setPayment(e.target.value), placeholder: "Необязательно" })),
             React.createElement(Field, { label: "Заметка" }, React.createElement("input", { id: "cr-note", className: "input", value: note, onChange: (e) => setNote(e.target.value), placeholder: "Необязательно" })),
-            preview && preview.rows.length > 0 && React.createElement("div", { className: "paper px-4 py-3 text-sm text-gray-700 space-y-1", id: "cr-preview" },
-                React.createElement("p", null, type === 'diff' ? `Первый платёж ${money(preview.rows[0].pay)}, последний ${money(preview.rows[preview.rows.length - 1].pay)}` : `Платёж в месяц: ${money(preview.rows[0].pay)}`),
-                React.createElement("p", null, `Проценты за весь срок: ${money(preview.totalInterest)}`),
-                React.createElement("p", null, `Всего отдадите: ${money(preview.totalPay)}`)),
+            existing&&bh(BankFields,{v:draft,set:setDraft,fallback:type==='annuity'&&Number(payment)>0?payment:''}),
             err && React.createElement("p", { className: "note" }, err),
             React.createElement("div", { className: "flex gap-3 pt-2" },
                 React.createElement("button", { type: "button", onClick: onClose, className: "btn-ghost flex-1 py-3" }, "Отмена"),
@@ -2160,75 +2205,36 @@ function CreditSheet({ credit, onSave, onDelete, onClose }) {
                 React.createElement("button", { type: "button", className: "text-gray-500 underline", onClick: () => setConfirmDel(false) }, "Нет"))
                 : React.createElement("button", { type: "button", className: "link-danger w-full text-center", onClick: () => setConfirmDel(true) }, "Удалить кредит")))));
 }
-function CreditCard({ c, onEdit }) {
-    const { saveDoc } = useStore();
-    const [open, setOpen] = useState(false);
-    const [extra, setExtra] = useState('');
-    const s = creditStats(c);
-    const pct = s.rows.length ? Math.min(100, Math.round(s.paidCount / s.rows.length * 100)) : 0;
-    const pctMoney = (Number(c.principal) > 0) ? Math.min(100, Math.round((Number(c.principal) - s.balance) / Number(c.principal) * 100)) : 0;
-    const ex = parseFloat(extra) > 0 ? creditWithExtra(c, s.paidCount, parseFloat(extra)) : null;
-    const base = creditWithExtra(c, s.paidCount, 0);
-    const setPaid = (k) => saveDoc('credits', { ...c, paidCount: Math.max(0, Math.min(s.rows.length, k)) });
-    const w = s.next ? whenLabel(s.next.date) : null;
-    const row = (label, val, strong) => React.createElement("div", { className: "flex justify-between gap-3 py-1.5 text-sm" },
-        React.createElement("span", { className: "text-gray-500" }, label),
-        React.createElement("span", { className: `tabular-nums text-right ${strong ? 'font-medium text-gray-800' : 'text-gray-700'}` }, val));
-    return (React.createElement("div", { className: "paper mb-4", "data-credit": c.name },
-        React.createElement("div", { className: "px-4 pt-4 pb-3" },
-            React.createElement("div", { className: "flex items-start gap-3" },
-                React.createElement("button", { type: "button", onClick: onEdit, className: "flex-1 min-w-0 text-left" },
-                    React.createElement("p", { className: "font-medium text-gray-800 truncate" }, c.name),
-                    React.createElement("p", { className: "text-xs text-gray-500 mt-1" }, `${c.bank ? c.bank + ' · ' : ''}${c.rate}% годовых · ${c.type === 'diff' ? 'дифференц.' : 'аннуитет'} · ${c.termMonths} мес.`)),
-                React.createElement("div", { className: "text-right shrink-0" },
-                    React.createElement("p", { className: "eyebrow" }, "Остаток по графику"),
-                    React.createElement("p", { className: "display text-2xl text-gray-800 tabular-nums leading-none mt-1" }, money(Math.round(s.balance))))),
-            React.createElement("div", { className: "flex items-center gap-3 mt-3" },
-                React.createElement("div", { className: "progress flex-1", "aria-label": `Выплачено ${pct}%` }, React.createElement("span", { style: { width: pct + '%' } })),
-                React.createElement("span", { className: "text-xs text-gray-500 tabular-nums" }, `${s.paidCount} из ${s.rows.length} мес.`)),
-            s.done
-                ? React.createElement("p", { className: "text-sm mt-3", style: { color: 'var(--soon)' } }, "✦ Кредит выплачен полностью")
-                : s.next && React.createElement("div", { className: "mt-3 flex items-center justify-between gap-3" },
-                    React.createElement("div", null,
-                        React.createElement("p", { className: "eyebrow" }, "Следующий платёж"),
-                        React.createElement("p", { className: "text-gray-800 mt-1 tabular-nums" },
-                            React.createElement("span", { className: "display text-xl" }, money(Math.round(s.next.pay))),
-                            React.createElement("span", { className: "text-xs text-gray-500" }, ` · ${fmtDay(s.next.date)}`)),
-                        w && w.tone === 'late' && React.createElement("p", { className: "text-xs mt-1", style: { color: 'var(--late)' } }, "просрочен"),
-                        React.createElement("p", { className: "text-xs text-gray-500 mt-1 tabular-nums" }, `из них проценты ${money(Math.round(s.next.interest))}, основной долг ${money(Math.round(s.next.principal))}`)),
-                    React.createElement("button", { type: "button", className: "mini-btn shrink-0", onClick: () => setPaid(s.paidCount + 1) }, "Внесла"))),
-        React.createElement(CreditFacts,{c}),
-        React.createElement("button", { type: "button", className: "w-full px-4 py-2 text-xs text-gray-500 border-t text-left", style: { borderColor: 'var(--line)' }, onClick: () => setOpen(!open) }, open ? 'Скрыть подробности ▲' : 'Подробнее: проценты, график, переплата ▼'),
-        open && React.createElement("div", { className: "px-4 pb-4 pt-2 border-t", style: { borderColor: 'var(--line)' } },
-            React.createElement('p',{className:'eyebrow py-2'},'По графику · ориентировочно'),row('Сумма кредита', money(c.principal)),
-            row('Процентная ставка', `${c.rate}% годовых (${Math.round(Number(c.rate) / 12 * 100) / 100}% в месяц)`),
-            row('Платёж в месяц', c.type === 'diff' && s.rows.length ? `${money(Math.round(s.rows[0].pay))} → ${money(Math.round(s.rows[s.rows.length - 1].pay))}` : money(Math.round(s.rows[0] ? s.rows[0].pay : 0))),
-            row('Переплата по графику', money(s.totalInterest)+' · '+(100*s.totalInterest/c.principal).toLocaleString('ru-RU',{maximumFractionDigits:2})+'% от суммы'),
-            row('Всего к выплате', money(Math.round(s.totalPay)), true),
-            row('Уже выплачено', money(Math.round(s.paidSum))),
-            row('Из них проценты', money(Math.round(s.paidInterest))),
-            row('Осталось процентов', money(Math.round(s.leftInterest)), true),
-            row('Погашено долга', `${pctMoney}%`),
-            row('Закончится', s.rows.length ? fmtMonthYear(s.rows[s.rows.length - 1].date) : '—'),
-            c.note && React.createElement("p", { className: "text-xs text-gray-500 py-1.5" }, c.note),
-            !s.done && React.createElement("div", { className: "mt-3 p-3", style: { background: 'var(--azure)' } },
-                React.createElement("p", { className: "eyebrow mb-2" }, "А если платить больше?"),
-                React.createElement("input", { className: "input", type: "number", inputMode: "decimal", placeholder: "Доплачивать в месяц, ₽", value: extra, onChange: (e) => setExtra(e.target.value) }),
-                ex && base && React.createElement("p", { className: "text-sm text-gray-700 mt-2" }, `Закроете за ${ex.months} мес. вместо ${base.months} — на ${Math.max(0, base.months - ex.months)} мес. раньше. Проценты сэкономите: ${money(Math.round(Math.max(0, base.interest - ex.interest)))}.`),
-                extra && !ex && React.createElement("p", { className: "text-xs text-gray-500 mt-2" }, "Не удалось посчитать для этих данных.")),
-            React.createElement("div", { className: "flex items-center justify-between mt-4" },
-                React.createElement("p", { className: "eyebrow" }, "График платежей"),
-                s.paidCount > 0 && React.createElement("button", { type: "button", className: "text-xs text-gray-500 underline", onClick: () => setPaid(s.paidCount - 1) }, "Отменить последний платёж")),
-            React.createElement("div", { className: "mt-2 text-xs tabular-nums", style: { maxHeight: 320, overflowY: 'auto' } },
-                React.createElement("div", { className: "grid gap-1 py-1 text-gray-400", style: { gridTemplateColumns: '1.4fr 1.2fr 1fr 1fr 1.2fr' } },
-                    React.createElement("span", null, "Дата"), React.createElement("span", { className: "text-right" }, "Платёж"), React.createElement("span", { className: "text-right" }, "%"), React.createElement("span", { className: "text-right" }, "Долг"), React.createElement("span", { className: "text-right" }, "Остаток")),
-                s.rows.map(x => React.createElement("div", { key: x.i, className: "grid gap-1 py-1 border-t", style: { gridTemplateColumns: '1.4fr 1.2fr 1fr 1fr 1.2fr', borderColor: 'var(--line)', opacity: x.i < s.paidCount ? 0.45 : 1 } },
-                    React.createElement("span", null, (x.i < s.paidCount ? '✓ ' : '') + fmtDay(x.date)),
-                    React.createElement("span", { className: "text-right" }, Math.round(x.pay).toLocaleString('ru-RU')),
-                    React.createElement("span", { className: "text-right" }, Math.round(x.interest).toLocaleString('ru-RU')),
-                    React.createElement("span", { className: "text-right" }, Math.round(x.principal).toLocaleString('ru-RU')),
-                    React.createElement("span", { className: "text-right" }, Math.round(x.balance).toLocaleString('ru-RU'))))),
-            React.createElement("button", { type: "button", className: "btn-ghost w-full py-2 mt-4", onClick: onEdit }, "Изменить данные кредита"))));
+function CreditCard({c,onEdit}){
+    const h=bh,[open,toggle]=useState(false),[sheet,show]=useState(false);
+    const b=c.bankPoint||{},cost=creditCost(c),initial=bankNumber(c.principal);
+    const row=(a,t)=>h('div',{className:'flex justify-between items-baseline gap-3 py-1 text-sm'},h('span',{className:'text-gray-600'},a),h('strong',{className:'text-right font-medium'},t));
+    const button=(label,fn)=>h('button',{type:'button',onClick:fn,className:'btn-ghost w-full py-3',style:{minHeight:44}},label);
+    const source=b.balance!=null&&b.asOf?'Основной долг на '+bankDate(b.asOf)+' · '+br(b.balance):'Остаток не указан';
+    const past=b.next&&b.next<todayYmd();
+    const line=b.balance===0?'Основной долг погашен':b.next&&!past?'Банк · '+bankDate(b.next)+' · '+br(b.pay):'Сверить с банком';
+    return h('article',{className:'paper mb-3',style:{overflowWrap:'anywhere'},'data-credit':c.name},
+        h('button',{type:'button','aria-expanded':open,'aria-controls':'credit-'+c.id,className:'w-full p-4 text-left',onClick:()=>toggle(!open)},
+            h('span',{className:'flex justify-between gap-2 items-center font-medium'},h('span',{className:'truncate'},c.name),h('span',{'aria-hidden':true},open?'▴':'▾')),
+            h('span',{className:'block mt-1 text-sm'},source),
+            h('span',{className:'block text-sm mt-1'},line)),
+        h('div',{id:'credit-'+c.id,hidden:!open},open&&h(React.Fragment,null,
+            h('div',{className:'p-4 border-t space-y-2'},
+                past&&h('p',{className:'text-sm'},'Дата из банка '+bankDate(b.next)+' прошла. Уточните новый платёж.'),
+                button('Сверить с банком',()=>show(true)),
+                h('p',{className:'text-xs'},'Остаток обновляется при сверке. История платежей его не меняет.'),
+                c.bank&&row('Банк',c.bank),row('Выдано '+bankDate(c.startDate),money(c.principal)),
+                row('Ставка годовых',c.rate+'%'),
+                h('div',{className:'bg-lav p-3 text-sm'},
+                    h('p',{className:'eyebrow'},'По графику банка'),
+                    cost!=null&&row('Всего выплат',br(b.total)),
+                    row('Переплата за срок',cost==null?'Итог не указан':br(cost)+' · '+(100*cost/initial).toLocaleString('ru-RU',{maximumFractionDigits:2})+'% от выдачи')),
+                b.next&&!past&&row('Платёж '+bankDate(b.next),br(b.pay)),
+                b.body!=null&&!past&&row('Из него','Долг '+br(b.body)+' · проценты '+br(b.interest)),
+                b.end&&row('Окончание по банку',bankDate(b.end)),
+                c.note&&h('p',{className:'text-sm'},c.note)),
+            h(CreditFacts,{c}),h('div',{className:'p-4'},button('Изменить данные кредита',onEdit)))),
+        sheet&&h(BankSheet,{c,close:()=>show(false)}));
 }
 // Фактические платежи хранятся в копейках отдельно от отметок графика.
 function creditEntries(c){
@@ -2238,7 +2244,8 @@ function creditMonth(c,period,withPlan=true){
     const rows=creditEntries(c).filter(p=>p.date.slice(0,7)===period);
     const manual=c.actualInterestByMonth?.[period];
     const fact=manual??(rows.length?rows.reduce((s,p)=>s+p.interest,0):null);
-    const plan=withPlan?creditSchedule(c).filter(x=>x.date.slice(0,7)===period).reduce((s,x)=>s+Math.round(x.interest*100),0):0;
+    const b=c.bankPoint;
+    const plan=withPlan&&b?.next?.slice(0,7)===period&&Number.isSafeInteger(b.interest)?b.interest:null;
     return {fact,manual,plan};
 }
 function CreditFacts({c}){
@@ -2268,7 +2275,7 @@ function CreditFacts({c}){
         }
         if(Object.values(next).reduce((s,p)=>s+p.body,0)>principal)return warn('Основной долг по записям превышает сумму кредита.');
         lock(true);
-        const ok=await saveFacts(c,{actualPayments:next,fullFrom:full&&!remove?c.startDate:null,fullPrincipal:full&&!remove?principal:null,factsRevision:newId()});
+        const ok=await saveFacts(c,{actualPayments:next,factsRevision:newId()});
         lock(false);
         if(ok)set(null);else warn('Не удалось сохранить. Проверьте доступ и откройте форму заново.');
     }
@@ -2276,7 +2283,6 @@ function CreditFacts({c}){
     const sum=v&&parse(v.body)+parse(v.interest);
     return h('section',{className:'px-4 py-3 bg-lav space-y-2 text-sm'},
         h('div',{className:'eyebrow'},'По факту'),
-        complete?h('p',null,'Остаток основного долга · '+moneyOf(principal-paid)):h('p',{className:'text-xs'},'Для фактического остатка подтвердите полную историю при вводе платежа.'),
         button('Записать платёж',()=>open(null),'btn-primary w-full'),
         !!months.length&&h('details',null,h('summary',{className:'py-3 cursor-pointer'},'История платежей · '+entries.length),
             h('p',{className:'text-xs mb-3'},'Проценты за месяцы с данными · '+moneyOf(months.reduce((a,m)=>a+creditMonth(c,m,false).fact,0))),
@@ -2288,11 +2294,10 @@ function CreditFacts({c}){
                     h('span',{className:'block text-xs'},'Долг '+moneyOf(p.body)+' · Проценты '+moneyOf(p.interest))))))),
         v&&h(Sheet,{title:v.editing?'Изменить платёж':'Платёж по кредиту',onClose:()=>!busy&&set(null)},
             h('form',{className:'space-y-4',onSubmit:e=>{e.preventDefault();submit()}},
-                h('p',null,c.name+' · Отметки графика не изменятся.'),
+                h('p',null,c.name+' · Остаток банка не изменится.'),
                 field('date','Дата платежа'),field('body','В основной долг, ₽'),field('interest','В проценты, ₽'),
                 h('p',null,'Всего · '+(Number.isFinite(sum)?moneyOf(sum):'—')),
                 c.actualInterestByMonth?.[v.date.slice(0,7)]!=null&&h('p',null,'За этот месяц действует сумма процентов из выписки. Её можно снять в обзоре месяца.'),
-                h('label',{className:'flex gap-3 items-center'},h('input',{type:'checkbox',checked:v.full,onChange:e=>set({...v,full:e.target.checked})}),'Все платежи с начала кредита внесены в историю'),
                 error&&h('p',{role:'alert',className:'text-red-700'},error),
                 h('button',{type:'submit',disabled:busy,className:'btn-primary w-full py-3'},'Сохранить'),
                 button('Отмена',()=>set(null)),
@@ -2310,7 +2315,7 @@ function MonthlyInterest({list}) {
     const stats=new Map(list.map(c=>[c,creditMonth(c,period)]));
     const amount=c=>stats.get(c).fact;
     const manual=c=>stats.get(c).manual;
-    const plan=list.reduce((s,c)=>s+stats.get(c).plan,0);
+    const plans=list.filter(c=>stats.get(c).plan!=null),plan=plans.reduce((s,c)=>s+stats.get(c).plan,0);
     const recorded=list.filter(c=>Number.isSafeInteger(amount(c)));
     const total=recorded.reduce((sum,c)=>sum+amount(c),0);
     const label=ymdToDate(period+'-01').toLocaleDateString('ru-RU',{month:'long',year:'numeric'});
@@ -2340,11 +2345,11 @@ function MonthlyInterest({list}) {
             h('button',{...button,'aria-label':'Следующий месяц',disabled:period>=now,onClick:()=>step(1)},'›')),
         h('p',{className:'text-sm'},'По факту · Уплачено процентов за месяц'),
         h('output',{className:'display text-3xl block mt-1','aria-live':'polite'},recorded.length?money(total/100):'Нет записей'),
-        h('p',{className:'text-sm'},'По графику · '+money(plan/100)),
-        h('p',{className:'text-xs text-gray-600 mt-2 mb-3'},'Заполнено '+recorded.length+' из '+list.length+'. Нажмите на кредит для ввода итога из выписки. Он заменяет проценты из истории за этот месяц. Отметка «Внесла» меняет только расчётный график.'),
+        h('p',{className:'text-sm'},plans.length?'Проценты в указанных платежах банка ('+plans.length+' из '+list.length+') · '+money(plan/100):'Нет разбивки банка за месяц'),
+        h('p',{className:'text-xs text-gray-600 mt-2 mb-3'},'План учитывает только последнюю сверку каждого кредита. По факту заполнено '+recorded.length+' из '+list.length+'. Нажмите на кредит для ввода итога из выписки. Он заменяет проценты из истории за этот месяц.'),
         ...list.map(c=>h('button',{key:c.id,type:'button',className:'flex justify-between items-center w-full py-3 border-t text-sm gap-2 text-left',onClick:()=>{
             warn('');input(amount(c)==null?'':String(amount(c)/100));edit({id:c.id,name:c.name,previous:manual(c)});
-        }},h('span',{style:{overflowWrap:'anywhere'}},c.name,h('small',{className:'block'},'По графику · '+money(stats.get(c).plan/100))),h('span',{className:'underline shrink-0'},amount(c)==null?'Нет данных':money(amount(c)/100),h('small',{className:'block'},manual(c)!=null?'Выписка':'По факту')))),
+        }},h('span',{style:{overflowWrap:'anywhere'}},c.name,h('small',{className:'block'},stats.get(c).plan==null?'Нет разбивки банка':('Банк · ')+money(stats.get(c).plan/100))),h('span',{className:'underline shrink-0'},amount(c)==null?'Нет данных':money(amount(c)/100),h('small',{className:'block'},manual(c)!=null?'Выписка':'По факту')))),
         period!==now&&h('button',{className:'btn-ghost w-full py-3 mt-2',onClick:()=>select(now)},'Текущий месяц'),
         editing&&h(Sheet,{title:'Проценты за '+label,onClose:()=>!busy&&edit(null)},
             h('form',{onSubmit:save,className:'space-y-4'},
@@ -2360,23 +2365,13 @@ function Credits() {
     const { credits, saveDoc, removeDoc } = useStore();
     const [sheet, setSheet] = useState(null);
     const list = (credits || []).slice().sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
-    const st = list.map(c => ({ c, s: creditStats(c) }));
-    const active = st.filter(x => !x.s.done);
-    const totalBal = active.reduce((a, x) => a + x.s.balance, 0);
-    const monthly = active.reduce((a, x) => a + (x.s.next ? x.s.next.pay : 0), 0);
-    const leftInt = active.reduce((a, x) => a + x.s.leftInterest, 0);
     return (React.createElement("div", null,
-        list.length > 0 && React.createElement("div", { className: "paper px-4 py-4 mb-6" },
-            React.createElement("p", { className: "eyebrow" }, "Остаток долга по графику"),
-            React.createElement("p", { className: "display text-3xl text-gray-800 tabular-nums mt-1", id: "cr-total" }, money(Math.round(totalBal))),
-            React.createElement("div", { className: "grid grid-cols-2 gap-3 mt-3 text-sm" },
-                React.createElement("div", null, React.createElement("p", { className: "eyebrow" }, "Платить в месяц"), React.createElement("p", { className: "tabular-nums text-gray-800 mt-1", id: "cr-monthly" }, money(Math.round(monthly)))),
-                React.createElement("div", null, React.createElement("p", { className: "eyebrow" }, "Ещё процентов"), React.createElement("p", { className: "tabular-nums text-gray-800 mt-1" }, money(Math.round(leftInt)))))),
+        !!list.length&&bh(LoanSummary,{list}),
         list.length === 0 && React.createElement("div", { className: "paper p-8 text-center text-gray-500 mb-7" },
             React.createElement("p", { className: "title-mark mb-2" }, "✦"),
             React.createElement("p", { className: "display text-2xl text-gray-700 mb-1" }, "Кредитов нет"),
-            React.createElement("p", { className: "text-sm" }, "Нажмите +, укажите сумму, ставку и срок — я посчитаю платёж, проценты и график.")),
-        list.length > 0 && React.createElement(MonthlyInterest, {list}),
+            React.createElement("p", { className: "text-sm" }, "Нажмите + и укажите данные из договора. Остаток и ближайший платёж можно добавить позже.")),
+        list.length > 0 && bh("details",{className:"paper mb-4"},bh("summary",{className:"p-4 cursor-pointer"},"Проценты по месяцам · факт и план"),bh(MonthlyInterest,{list})),
         list.map(c => React.createElement(CreditCard, { key: c.id, c, onEdit: () => setSheet(c) })),
         React.createElement("button", { onClick: () => setSheet('new'), "aria-label": "Добавить кредит", className: "fab" }, React.createElement(Icon, { name: "Plus", size: 26, strokeWidth: 1.4 })),
         sheet && React.createElement(CreditSheet, { credit: sheet === 'new' ? null : sheet, onClose: () => setSheet(null), onSave: async (c) => { await saveDoc('credits', c); setSheet(null); }, onDelete: async (id) => { await removeDoc('credits', id); setSheet(null); } })));
